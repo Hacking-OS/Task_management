@@ -15,12 +15,16 @@ import { ActivityTimeline } from "../../shared/ActivityTimeline";
 import { CommentsSection } from "../../shared/CommentsSection";
 import { FileAttachments } from "../../shared/FileAttachments";
 import { formatDate } from "../../utils/severity";
+import { useAppPaths } from "../../hooks/useAppPaths";
+import { usePermissions } from "../../context/PermissionsContext";
 
 export function TaskDetailPage() {
   const { taskId } = useParams<{ taskId: string }>();
   const { token } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const paths = useAppPaths();
+  const { hasPermission } = usePermissions();
   const [task, setTask] = useState<Task | null>(null);
   const [subtasks, setSubtasks] = useState<Subtask[]>([]);
   const [issueCount, setIssueCount] = useState(0);
@@ -32,14 +36,20 @@ export function TaskDetailPage() {
     setLoading(true);
     Promise.all([
       api.getTask(token, taskId),
-      api.getSubtasks(token, { task_id: taskId }),
+      hasPermission("subtask.view")
+        ? api.getSubtasks(token, { task_id: taskId }).catch(() => ({ subtasks: [] as Subtask[] }))
+        : Promise.resolve({ subtasks: [] as Subtask[] }),
     ])
       .then(async ([t, s]) => {
         setTask(t.task);
         setSubtasks(s.subtasks);
-        if (t.task.workspace_id) {
-          const { stats } = await api.getDashboardStats(token, t.task.workspace_id);
-          setIssueCount(stats.totals.issues);
+        if (t.task.workspace_id && hasPermission("issue.view")) {
+          try {
+            const { stats } = await api.getDashboardStats(token, t.task.workspace_id);
+            setIssueCount(stats.totals.issues);
+          } catch {
+            setIssueCount(0);
+          }
         } else {
           setIssueCount(0);
         }
@@ -48,14 +58,14 @@ export function TaskDetailPage() {
       .finally(() => setLoading(false));
   };
 
-  useEffect(load, [token, taskId]);
+  useEffect(load, [token, taskId, hasPermission]);
 
   const remove = async () => {
     if (!token || !taskId || !confirm("Delete this task?")) return;
     try {
       await api.deleteTask(token, taskId);
       toast.deleted("Task");
-      navigate("/tasks");
+      navigate(paths.tasks);
     } catch (err) {
       toast.fromError(err, "Could not delete task");
     }
@@ -73,7 +83,7 @@ export function TaskDetailPage() {
         actions={
           <>
             <PermissionGate permission="task.edit">
-              <Link to={`/tasks/${task.id}/edit`} className="btn btn-secondary">Edit</Link>
+              <Link to={paths.taskEdit(task.id)} className="btn btn-secondary">Edit</Link>
             </PermissionGate>
             <PermissionGate permission="task.delete">
               <button type="button" className="btn btn-danger" onClick={remove}>Delete</button>
@@ -110,31 +120,35 @@ export function TaskDetailPage() {
           <p>{task.description || "No description."}</p>
         </section>
 
-        <section className="card">
-          <div className="card-header-row">
-            <h3 className="card-title">Subtasks ({subtasks.length})</h3>
-            <Link to={`/subtasks?task_id=${task.id}`}>Manage</Link>
-          </div>
-          <ul className="mini-list">
-            {subtasks.map((s) => (
-              <li key={s.id}>
-                <span>{s.title}</span>
-                <AssignUsers variant="display" userIds={assigneeIdsFrom(s)} showName={false} size="xs" />
-                <SeverityBadge severity={s.severity} compact />
-                <StatusBadge entityType="subtask" slug={s.status} workspaceId={task.workspace_id ?? undefined} compact />
-              </li>
-            ))}
-            {subtasks.length === 0 && <li className="muted">No subtasks</li>}
-          </ul>
-        </section>
+        {hasPermission("subtask.view") && (
+          <section className="card">
+            <div className="card-header-row">
+              <h3 className="card-title">Subtasks ({subtasks.length})</h3>
+              <Link to={`/subtasks?task_id=${task.id}`}>Manage</Link>
+            </div>
+            <ul className="mini-list">
+              {subtasks.map((s) => (
+                <li key={s.id}>
+                  <span>{s.title}</span>
+                  <AssignUsers variant="display" userIds={assigneeIdsFrom(s)} showName={false} size="xs" />
+                  <SeverityBadge severity={s.severity} compact />
+                  <StatusBadge entityType="subtask" slug={s.status} workspaceId={task.workspace_id ?? undefined} compact />
+                </li>
+              ))}
+              {subtasks.length === 0 && <li className="muted">No subtasks</li>}
+            </ul>
+          </section>
+        )}
 
-        <section className="card">
-          <div className="card-header-row">
-            <h3 className="card-title">Workspace issues ({issueCount})</h3>
-            <Link to="/issues">View all</Link>
-          </div>
-          <p className="muted">Open the issues list to browse workspace issues linked to this task context.</p>
-        </section>
+        {hasPermission("issue.view") && (
+          <section className="card">
+            <div className="card-header-row">
+              <h3 className="card-title">Workspace issues ({issueCount})</h3>
+              <Link to="/issues">View all</Link>
+            </div>
+            <p className="muted">Open the issues list to browse workspace issues linked to this task context.</p>
+          </section>
+        )}
       </div>
 
       {task.workspace_id && (
@@ -147,7 +161,9 @@ export function TaskDetailPage() {
       )}
 
       <CommentsSection entityType="task" entityId={task.id} workspaceId={task.workspace_id ?? undefined} />
-      <ActivityTimeline entityType="task" entityId={task.id} title="Activity timeline" />
+      {hasPermission("activity.view") && (
+        <ActivityTimeline entityType="task" entityId={task.id} title="Activity timeline" />
+      )}
     </div>
   );
 }

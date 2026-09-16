@@ -1,6 +1,6 @@
 import { Response, NextFunction, Request } from "express";
 import { db } from "../db.js";
-import { ForbiddenError, PermissionDeniedError, requireMembership, getEffectivePermissions, isWorkspaceOwner } from "../services/authorization.js";
+import { ForbiddenError, PermissionDeniedError, requireMembership, getEffectivePermissions, isWorkspaceOwner, isWorkspaceOwnerOrAdmin } from "../services/authorization.js";
 import { isApprovalFlowsEnabled } from "../services/approvalFlows.js";
 import { buildAuthInputFromRequest, requireAuthorize, ConflictError } from "../services/authorizationService.js";
 import { paramString } from "../utils/params.js";
@@ -131,12 +131,47 @@ export function requireWorkspacePerm(permission: string) {
   };
 }
 
+export function requireAnyWorkspacePerm(...permissions: string[]) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const workspaceId = paramString(req.params.workspaceId);
+    if (!workspaceId) {
+      res.status(400).json({ error: "Workspace ID is required", requestId: req.requestId });
+      return;
+    }
+    let lastError: unknown;
+    for (const permission of permissions) {
+      try {
+        requireAuthorize(buildAuthInputFromRequest(req, workspaceId, permission));
+        next();
+        return;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    handleServiceError(res, lastError, req);
+  };
+}
+
 export function requireWorkspaceOwner() {
   return (req: Request, res: Response, next: NextFunction): void => {
     try {
       const workspaceId = paramString(req.params.workspaceId);
       if (!req.userId || !isWorkspaceOwner(req.userId, workspaceId)) {
         throw new ForbiddenError("Only the workspace owner can manage permissions");
+      }
+      next();
+    } catch (error) {
+      handleServiceError(res, error, req);
+    }
+  };
+}
+
+export function requireWorkspaceOwnerOrAdmin() {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    try {
+      const workspaceId = paramString(req.params.workspaceId);
+      if (!req.userId || !isWorkspaceOwnerOrAdmin(req.userId, workspaceId)) {
+        throw new ForbiddenError("Only workspace owners and admins can manage clients");
       }
       next();
     } catch (error) {

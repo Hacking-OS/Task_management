@@ -1,9 +1,7 @@
 import { useEffect, useId, useMemo } from "react";
-import type { Issue, Subtask, Task, TimeEntry } from "../../models/types";
+import type { Issue, Subtask, Task, TimeEntry, TimesheetReviewStatus } from "../../models/types";
 import { EntityTypeBadge } from "../../shared/entityType";
 import { parseDateKey } from "../../utils/calendar";
-
-export type TimesheetReviewStatus = "pending" | "accepted" | "rejected";
 
 interface TimesheetDayPanelProps {
   open: boolean;
@@ -15,7 +13,7 @@ interface TimesheetDayPanelProps {
   currentUserId?: string;
   resolveUserLabel: (userId: string) => string;
   canReview: boolean;
-  reviewByEntryId: Record<string, TimesheetReviewStatus>;
+  reviewing?: boolean;
   onClose: () => void;
   onReviewEntry: (entryId: string, status: TimesheetReviewStatus) => void;
   onReviewAll: (status: "accepted" | "rejected") => void;
@@ -34,7 +32,9 @@ function resolveEntryLabel(
   return subtasks.find((s) => s.id === entry.entity_id)?.title ?? entry.entity_id.slice(0, 8);
 }
 
-function statusBadge(status: TimesheetReviewStatus) {
+function statusBadge(entry: TimeEntry) {
+  if (entry.invoice_id) return <span className="badge badge-info">Billed</span>;
+  const status = entry.billing_status ?? "pending";
   if (status === "accepted") return <span className="badge badge-success">Accepted</span>;
   if (status === "rejected") return <span className="badge badge-danger">Rejected</span>;
   return <span className="badge badge-muted">Pending review</span>;
@@ -50,7 +50,7 @@ export function TimesheetDayPanel({
   currentUserId,
   resolveUserLabel,
   canReview,
-  reviewByEntryId,
+  reviewing,
   onClose,
   onReviewEntry,
   onReviewAll,
@@ -69,8 +69,13 @@ export function TimesheetDayPanel({
   );
 
   const pendingCount = useMemo(
-    () => dayEntries.filter((e) => (reviewByEntryId[e.id] ?? "pending") === "pending").length,
-    [dayEntries, reviewByEntryId]
+    () => dayEntries.filter((e) => !e.invoice_id && (e.billing_status ?? "pending") === "pending").length,
+    [dayEntries]
+  );
+
+  const reviewableIds = useMemo(
+    () => dayEntries.filter((e) => !e.invoice_id).map((e) => e.id),
+    [dayEntries]
   );
 
   useEffect(() => {
@@ -122,16 +127,16 @@ export function TimesheetDayPanel({
           )}
         </div>
 
-        {canReview && dayEntries.length > 0 && (
+        {canReview && reviewableIds.length > 0 && (
           <div className="timesheet-drawer-review-bar">
             <p className="resource-section-hint">
-              Review logged time for billing. Billing export is in development.
+              Accept hours to send them to Billing for client invoicing. Billed entries stay locked.
             </p>
             <div className="timesheet-drawer-review-actions">
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                disabled={dayEntries.length === 0}
+                disabled={reviewing}
                 onClick={() => onReviewAll("accepted")}
               >
                 Accept all
@@ -139,7 +144,7 @@ export function TimesheetDayPanel({
               <button
                 type="button"
                 className="btn btn-danger btn-sm"
-                disabled={dayEntries.length === 0}
+                disabled={reviewing}
                 onClick={() => onReviewAll("rejected")}
               >
                 Reject all
@@ -154,7 +159,8 @@ export function TimesheetDayPanel({
           ) : (
             <ul className="timesheet-drawer-list">
               {dayEntries.map((entry) => {
-                const status = reviewByEntryId[entry.id] ?? "pending";
+                const status = entry.billing_status ?? "pending";
+                const billed = Boolean(entry.invoice_id);
                 return (
                   <li key={entry.id} className="timesheet-drawer-item">
                     <div className="timesheet-drawer-item-top">
@@ -169,17 +175,17 @@ export function TimesheetDayPanel({
                         </p>
                         {entry.description ? <p className="timesheet-drawer-item-desc">{entry.description}</p> : null}
                       </div>
-                      {canReview && statusBadge(status)}
+                      {canReview && statusBadge(entry)}
                     </div>
 
                     {(canReview || canDelete) && (
                       <div className="timesheet-drawer-item-actions">
-                        {canReview && (
+                        {canReview && !billed && (
                           <>
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
-                              disabled={status === "accepted"}
+                              disabled={reviewing || status === "accepted"}
                               onClick={() => onReviewEntry(entry.id, "accepted")}
                             >
                               Accept
@@ -187,7 +193,7 @@ export function TimesheetDayPanel({
                             <button
                               type="button"
                               className="btn btn-secondary btn-sm"
-                              disabled={status === "rejected"}
+                              disabled={reviewing || status === "rejected"}
                               onClick={() => onReviewEntry(entry.id, "rejected")}
                             >
                               Reject
@@ -196,6 +202,7 @@ export function TimesheetDayPanel({
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-sm"
+                                disabled={reviewing}
                                 onClick={() => onReviewEntry(entry.id, "pending")}
                               >
                                 Reset
@@ -203,7 +210,7 @@ export function TimesheetDayPanel({
                             )}
                           </>
                         )}
-                        {canDelete && onDelete && (
+                        {canDelete && onDelete && !billed && (
                           <button type="button" className="btn btn-danger btn-sm" onClick={() => onDelete(entry.id)}>
                             Delete
                           </button>

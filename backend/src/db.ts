@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import fs from "fs";
 import path from "path";
-import { runMigrations, migrateProjectPermissions } from "./migrate.js";
+import { runMigrations, migrateProjectPermissions, migrateBillingPermissions, migrateClientPortalPermissions } from "./migrate.js";
 import { seedPermissions } from "./services/permissions.js";
 import { migrateLegacyWorkspaces } from "./services/authorization.js";
 import { migrateAllWorkspaceStatuses } from "./services/workspaceStatuses.js";
@@ -74,6 +74,8 @@ export function initDb(options?: { seedDemo?: boolean }): void {
   migrateAllWorkspaceStatuses();
   migrateMissingSystemRoles();
   migrateProjectPermissions();
+  migrateBillingPermissions();
+  migrateClientPortalPermissions();
   backfillAssignmentsFromLegacy();
   const shouldSeedDemo = options?.seedDemo ?? !process.env.TEST_DB_PATH;
   if (shouldSeedDemo) {

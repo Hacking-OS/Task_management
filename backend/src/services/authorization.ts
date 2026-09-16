@@ -186,18 +186,37 @@ export function getMemberEffectivePermissions(workspaceId: string, memberId: str
   return computeEffectivePermissions(member.role_id, member.id, member.role_slug);
 }
 
-export function isWorkspaceOwner(userId: string, workspaceId: string): boolean {
+export function getWorkspaceRoleSlug(userId: string, workspaceId: string): string | undefined {
   const row = db.prepare(`
     SELECT r.slug FROM workspace_members m
     JOIN workspace_roles r ON r.id = m.role_id
     WHERE m.workspace_id = ? AND m.user_id = ?
   `).get(workspaceId, userId) as { slug: string } | undefined;
-  return row?.slug === "owner";
+  return row?.slug;
+}
+
+export function isWorkspaceOwner(userId: string, workspaceId: string): boolean {
+  return getWorkspaceRoleSlug(userId, workspaceId) === "owner";
+}
+
+export function isWorkspaceAdmin(userId: string, workspaceId: string): boolean {
+  return getWorkspaceRoleSlug(userId, workspaceId) === "admin";
+}
+
+export function isWorkspaceOwnerOrAdmin(userId: string, workspaceId: string): boolean {
+  const slug = getWorkspaceRoleSlug(userId, workspaceId);
+  return slug === "owner" || slug === "admin";
 }
 
 export function requireWorkspaceOwner(userId: string, workspaceId: string): void {
   if (!isWorkspaceOwner(userId, workspaceId)) {
     throw new ForbiddenError("Only the workspace owner can manage permissions");
+  }
+}
+
+export function requireWorkspaceOwnerOrAdmin(userId: string, workspaceId: string): void {
+  if (!isWorkspaceOwnerOrAdmin(userId, workspaceId)) {
+    throw new ForbiddenError("Only workspace owners and admins can manage clients");
   }
 }
 

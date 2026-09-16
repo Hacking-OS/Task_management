@@ -2,6 +2,7 @@ import { db } from "../db.js";
 import { ActivityLogger } from "./activityLogger.js";
 import { notify } from "./notifications.js";
 import { requirePermission } from "./authorization.js";
+import { assertClientCanAccessTask } from "./clientPortal.js";
 import { validateCommentBody, validateCommentEntityType, validateEntityId } from "../validation/common.js";
 import { logEntityActivity, notifyEntityWatchers, resolveCommentParent } from "./entityEvents.js";
 import type { Comment, EntityType } from "../types.js";
@@ -54,6 +55,9 @@ export function listComments(userId: string, entityType: string, entityId: strin
     throw new Error("Entity not found");
   }
   requirePermission(userId, entity.workspace_id, "comment.view");
+  if (validEntityType === "task") {
+    assertClientCanAccessTask(userId, entity.workspace_id, validEntityId);
+  }
 
   return db
     .prepare("SELECT * FROM comments WHERE entity_type = ? AND entity_id = ? ORDER BY created_at ASC")
@@ -70,6 +74,9 @@ export function createComment(
   const body = validateCommentBody(data.body);
   assertEntityInWorkspace(entityType, entityId, data.workspace_id);
   requirePermission(userId, data.workspace_id, commentPermissionForEntity(entityType));
+  if (entityType === "task") {
+    assertClientCanAccessTask(userId, data.workspace_id, entityId);
+  }
   const id = crypto.randomUUID();
   db.prepare(`
     INSERT INTO comments (id, user_id, workspace_id, entity_type, entity_id, body)

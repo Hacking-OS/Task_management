@@ -34,11 +34,22 @@ The frontend proxies `/api` to the backend during development (Vite port 5173 â†
 | **Activity log** | Auditable history on workspace and entity actions |
 | **Files** | Categorized uploads (task, issue, subtask, comment, general) |
 | **Timesheets** | Hours logged per work item |
+| **Billing** | Clients, invoices from accepted timesheets, proof of payment |
+| **Client portal** | Linked clients manage tasks, pay bills, and view related timesheets |
 | **Dashboard** | Aggregated stats and Recharts visualizations |
 
 ---
 
-## Recent improvements (session summary)
+## Recent improvements (2.3.0)
+
+- **Client portal** at `/portal` â€” `client` role users create/manage their tasks, pay their invoices, and view related timesheets
+- **`workspace_client_contacts`** links a registered user to one billing client; owners/admins grant access from Billing â†’ Clients
+- **Proof of payment** on invoices (PDF/image + note)
+- **Client CRUD** restricted to workspace owner and admin
+- **Billing page** persists tab and form state in `sessionStorage`
+- Demo login: **`client.pat` / `demo1234`** (Northwind Retail)
+
+## Earlier session notes
 
 ### 1. Logical workspaces (no directory required)
 - Removed **root path** from workspace creation UI and API
@@ -60,7 +71,7 @@ The frontend proxies `/api` to the backend during development (Vite port 5173 â†
 - Repaired workspace data so dashboard and list views show populated demo content
 
 ### 5. Documentation & screenshots
-- 15 Playwright screenshots with live **Acme Software** demo data in `screenshots/`
+- Playwright screenshots with live **Acme Software** demo data and **client portal** screens in `screenshots/`
 - This README and summary
 
 ---
@@ -78,7 +89,7 @@ On first run, if **Acme Software** does not exist, the backend seeds:
 | Subtasks | 10 linked subtasks |
 | Timesheets | Sample entries after migration backfill |
 
-Login as **`demo` / `demo1234`** to explore with full Owner permissions.
+Login as **`demo` / `demo1234`** to explore with full Owner permissions. Login as **`client.pat` / `demo1234`** for the Northwind client portal.
 
 ---
 

@@ -7,7 +7,13 @@ import {
   validateFileCategory,
   validateFilename,
   validateHours,
+  validateHourlyRate,
+  validateIdList,
+  validateInvoiceStatus,
+  validateBillingReviewStatus,
   validateLoginIdentifier,
+  validateMoney,
+  validateOptionalEmail,
   validatePassword,
   validatePriority,
   validateTimesheetEntityType,
@@ -15,6 +21,8 @@ import {
   validateUsername,
   validateWorkDate,
   validateWorkspaceName,
+  validatePaymentNote,
+  validatePaymentProofUpload,
 } from "../../../src/validation/common.js";
 import { ValidationError } from "../../../src/validation/errors.js";
 
@@ -224,6 +232,46 @@ describe("validation/common", () => {
 
     it("rejects invalid entity types", () => {
       expect(() => validateTimesheetEntityType("comment")).toThrow(ValidationError);
+    });
+  });
+
+  describe("billing validators", () => {
+    it("accepts review and invoice statuses", () => {
+      expect(validateBillingReviewStatus("Accepted")).toBe("accepted");
+      expect(validateInvoiceStatus("PAID")).toBe("paid");
+    });
+
+    it("rejects invalid billing statuses", () => {
+      expect(() => validateBillingReviewStatus("maybe")).toThrow(ValidationError);
+      expect(() => validateInvoiceStatus("overdue")).toThrow(ValidationError);
+    });
+
+    it("validates hourly rate and money", () => {
+      expect(validateHourlyRate("99.99")).toBe(99.99);
+      expect(validateMoney("10.1", "Discount")).toBe(10.1);
+      expect(() => validateHourlyRate(0)).toThrow(ValidationError);
+      expect(() => validateMoney(-1)).toThrow(ValidationError);
+    });
+
+    it("validates optional email and id lists", () => {
+      expect(validateOptionalEmail("")).toBe("");
+      expect(validateOptionalEmail("  A@B.com ")).toBe("a@b.com");
+      expect(validateIdList(["a", "a", "b"])).toEqual(["a", "b"]);
+      expect(() => validateIdList([])).toThrow(ValidationError);
+    });
+  });
+
+  describe("validatePaymentProofUpload", () => {
+    it("accepts a PDF or image proof", () => {
+      expect(validatePaymentProofUpload({ filename: "receipt.pdf", mimeType: "application/pdf", size: 1200 }))
+        .toEqual({ filename: "receipt.pdf", mimeType: "application/pdf" });
+      expect(validatePaymentProofUpload({ filename: "slip.PNG", mimeType: "", size: 800 }).mimeType).toBe("image/png");
+    });
+
+    it("rejects empty, oversized, or non-image files", () => {
+      expect(() => validatePaymentProofUpload({ filename: "a.pdf", mimeType: "application/pdf", size: 0 })).toThrow(ValidationError);
+      expect(() => validatePaymentProofUpload({ filename: "notes.txt", mimeType: "text/plain", size: 12 })).toThrow(/PDF or image/);
+      expect(validatePaymentNote("  wire 4401  ")).toBe("wire 4401");
     });
   });
 

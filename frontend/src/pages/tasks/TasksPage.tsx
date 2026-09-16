@@ -15,10 +15,14 @@ import { StatusSelect } from "../../shared/StatusSelect";
 import { AssignUsers, assigneeIdsFrom } from "../../shared/userAssignment";
 import { formatDate } from "../../utils/severity";
 import { useTaskList, type TaskSortKey } from "./taskListUtils";
+import { useAppPaths } from "../../hooks/useAppPaths";
+import { usePermissions } from "../../context/PermissionsContext";
 
 export function TasksPage() {
   const { token, user } = useAuth();
   const { activeWorkspace, loading: workspaceLoading } = useWorkspace();
+  const { hasPermission } = usePermissions();
+  const paths = useAppPaths();
   const [searchParams] = useSearchParams();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [subtaskMap, setSubtaskMap] = useState<Record<string, number>>({});
@@ -39,21 +43,24 @@ export function TasksPage() {
     if (!token || !activeWorkspace?.id) return;
     setLoading(true);
     setError("");
-    Promise.all([
-      api.getTasks(token, activeWorkspace.id),
-      api.getSubtasks(token, { workspace_id: activeWorkspace.id }),
-    ])
-      .then(([t, s]) => {
+    const requests: Promise<unknown>[] = [api.getTasks(token, activeWorkspace.id)];
+    if (hasPermission("subtask.view")) {
+      requests.push(api.getSubtasks(token, { workspace_id: activeWorkspace.id }));
+    }
+    Promise.all(requests)
+      .then((results) => {
+        const t = results[0] as { tasks: Task[] };
         setTasks(t.tasks);
         const map: Record<string, number> = {};
-        s.subtasks.forEach((st: Subtask) => {
+        const s = results[1] as { subtasks: Subtask[] } | undefined;
+        s?.subtasks.forEach((st: Subtask) => {
           if (st.task_id) map[st.task_id] = (map[st.task_id] ?? 0) + 1;
         });
         setSubtaskMap(map);
       })
       .catch((e) => setError((e as Error).message))
       .finally(() => setLoading(false));
-  }, [token, activeWorkspace?.id]);
+  }, [token, activeWorkspace?.id, hasPermission]);
 
   const { pageItems, total, totalPages, safePage } = useTaskList(
     tasks,
@@ -77,10 +84,12 @@ export function TasksPage() {
     <div>
       <PageHeader
         title="Tasks"
-        subtitle="Manage and track work across your workspace."
+        subtitle={paths.portal
+          ? "Create and manage tasks for your account."
+          : "Manage and track work across your workspace."}
         actions={
           <PermissionGate permission="task.create">
-            <Link to="/tasks/create" className="btn btn-primary">Create Task</Link>
+            <Link to={paths.taskCreate} className="btn btn-primary">Create Task</Link>
           </PermissionGate>
         }
       />
@@ -120,7 +129,7 @@ export function TasksPage() {
             <tbody>
               {pageItems.map((t) => (
                 <tr key={t.id}>
-                  <td><Link to={`/tasks/${t.id}`} className="link-primary">{t.title}</Link></td>
+                  <td><Link to={paths.task(t.id)} className="link-primary">{t.title}</Link></td>
                   <td className="truncate">{t.description || "—"}</td>
                   <td><StatusBadge entityType="task" slug={t.status} workspaceId={t.workspace_id ?? undefined} compact /></td>
                   <td><SeverityBadge severity={t.severity} compact /></td>

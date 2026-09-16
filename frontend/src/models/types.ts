@@ -247,6 +247,10 @@ export interface DashboardStats {
   };
 }
 
+export type TimesheetReviewStatus = "pending" | "accepted" | "rejected";
+export type InvoiceStatus = "draft" | "sent" | "paid" | "void";
+export type BillingClientStatus = "active" | "archived";
+
 export interface TimeEntry {
   id: string;
   user_id: string;
@@ -256,8 +260,102 @@ export interface TimeEntry {
   work_date: string;
   hours: number;
   description: string;
+  billing_status?: TimesheetReviewStatus;
+  reviewed_by?: string | null;
+  reviewed_at?: string | null;
+  invoice_id?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface BillingClient {
+  id: string;
+  workspace_id: string;
+  name: string;
+  email: string;
+  company: string;
+  hourly_rate: number;
+  notes: string;
+  status: BillingClientStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface UnbilledTimeEntry extends TimeEntry {
+  username: string;
+  entity_title: string;
+}
+
+export interface InvoiceLine {
+  time_entry_id: string;
+  hours: number;
+  work_date: string;
+  description: string;
+  entity_type: TimeEntry["entity_type"];
+  entity_id: string;
+  entity_title: string;
+  username: string;
+}
+
+export interface PaymentProofMeta {
+  filename: string;
+  mime_type: string;
+  size: number;
+}
+
+export interface InvoiceSummary {
+  id: string;
+  workspace_id: string;
+  client_id: string;
+  client_name: string;
+  number: string;
+  status: InvoiceStatus;
+  hourly_rate: number;
+  billable_hours: number;
+  subtotal: number;
+  discount_amount: number;
+  amount: number;
+  notes: string;
+  issued_at: string;
+  due_at: string | null;
+  paid_at: string | null;
+  payment_note: string;
+  payment_proof_filename?: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  entry_count: number;
+}
+
+export interface InvoiceDetail extends InvoiceSummary {
+  client: BillingClient;
+  lines: InvoiceLine[];
+  payment_proof: PaymentProofMeta | null;
+}
+
+export interface ClientContact {
+  id: string;
+  workspace_id: string;
+  client_id: string;
+  user_id: string;
+  created_at: string;
+  username?: string;
+  email?: string;
+  client_name?: string;
+}
+
+export interface ClientPortalProfile {
+  is_client: boolean;
+  clients: Array<Pick<BillingClient, "id" | "name" | "company" | "email">>;
+}
+
+export interface BillingSummary {
+  unbilledHours: number;
+  unbilledCount: number;
+  acceptedHours: number;
+  invoiceCount: number;
+  outstandingAmount: number;
+  paidAmount: number;
 }
 
 export interface CreateSubtaskInput {

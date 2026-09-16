@@ -1,6 +1,6 @@
 # Entities & Project Structure
 
-**Jellyfish Workspace (TMS) · v2.1.0**
+**Jellyfish Workspace (TMS) · v2.3.0**
 
 This document maps the application's **entities**, **database tables**, **relationships**, and **code layout** so you can understand the project quickly.
 
@@ -58,6 +58,7 @@ Almost everything belongs to a **workspace**. The user picks an **active workspa
 | **Work items** | Tasks, issues, subtasks |
 | **Collaboration** | Comments, assignments, notifications, activity |
 | **Files & time** | Attachments and timesheets |
+| **Billing** *(2.2.4 / 2.3.0)* | Clients, invoices, payment proof, and client portal contacts |
 | **Security** | Audit events and monitoring |
 | **Configuration** | Custom statuses per entity type |
 
@@ -411,9 +412,46 @@ UI wiring for create/edit flows is planned; columns are migrated and ready.
 |---|---|
 | **Table** | `time_entries` |
 | **Purpose** | Log hours against task, issue, or subtask |
-| **Key fields** | `user_id`, `workspace_id`, `entity_type`, `entity_id`, `work_date`, `hours`, **`project_id`** *(2.1, optional)* |
+| **Key fields** | `user_id`, `workspace_id`, `entity_type`, `entity_id`, `work_date`, `hours`, **`project_id`** *(2.1, optional)*, **`billing_status`** *(2.2.4)* |
 | **Backend** | `services/timeEntries.ts` |
 | **Frontend** | `TimesheetsPage` |
+
+### Billing client *(2.2.4)*
+
+| | |
+|---|---|
+| **Table** | `workspace_clients` |
+| **Purpose** | Client records for invoicing accepted timesheets |
+| **Key fields** | `name`, `email`, `company`, `hourly_rate`, `status` |
+| **Backend** | `services/clients.ts` |
+| **Frontend** | `BillingPage` |
+| **Access** | Create / archive / restore: workspace **owner** or **admin** only |
+
+### Invoice *(2.2.4 / 2.3.0)*
+
+| | |
+|---|---|
+| **Tables** | `invoices`, `invoice_time_entries` |
+| **Purpose** | Client invoice generated from accepted, unbilled time entries |
+| **Key fields** | `number`, `status` (`sent` / `paid` / `void`), `hourly_rate`, `billable_hours`, `amount`, **`payment_note`**, **`payment_proof_*`** *(2.3.0)* |
+| **Backend** | `services/billing.ts` |
+| **Frontend** | `BillingPage` (internal + portal variant) |
+| **API** | `/api/workspaces/:id/billing/*`, `/api/workspaces/:id/clients` |
+
+Only **accepted** timesheets can be invoiced. Voiding an invoice unlinks hours so they can be billed again. Payment proof files are stored under `data/uploads/{workspaceId}/invoice-proofs/`.
+
+### Client portal contact *(2.3.0)*
+
+| | |
+|---|---|
+| **Table** | `workspace_client_contacts` |
+| **Purpose** | Links a user with the `client` role to one billing client in a workspace |
+| **Key fields** | `workspace_id`, `client_id`, `user_id` (unique per workspace user) |
+| **Backend** | `services/clientPortal.ts` |
+| **Frontend** | `/portal/*` via `ClientPortalLayout`; grant UI on Billing → Clients |
+| **API** | `/api/workspaces/:id/portal`, `.../client-contacts`, `.../clients/:id/portal-access` |
+
+Portal users see only tasks they created or are assigned, invoices for their linked client, and timesheets on those tasks or billed invoices.
 
 ---
 
@@ -470,6 +508,13 @@ erDiagram
     workspace_projects ||--o{ tasks : "scopes"
     workspace_projects ||--o{ issues : "scopes"
 
+    workspaces ||--o{ workspace_clients : "bills"
+    workspace_clients ||--o{ invoices : "receives"
+    workspace_clients ||--o{ workspace_client_contacts : "portal users"
+    users ||--o{ workspace_client_contacts : "linked as"
+    invoices ||--o{ invoice_time_entries : "includes"
+    time_entries ||--o{ invoice_time_entries : "billed as"
+
     tasks ||--o{ assignments : "user assignees"
     tasks ||--o{ team_assignments : "team assignees"
     tasks ||--o{ comments : "has"
@@ -499,6 +544,10 @@ erDiagram
 | `shared/MemberMembershipPanel.tsx` | Member teams/projects summary *(2.1)* |
 | `shared/entityType/EntityTypeBadge.tsx` | Task/Issue/Subtask color badges *(2.1)* |
 | `hooks/useAsyncSession.ts` | Stale async cancellation *(2.1)* |
+| `hooks/useAppPaths.ts` | Internal vs `/portal` path helpers *(2.3.0)* |
+| `hooks/useSessionState.ts` | Persist page state in `sessionStorage` *(2.3.0)* |
+| `layouts/ClientPortalLayout.tsx` | Client-only chrome *(2.3.0)* |
+| `shared/ClientExperienceGuard.tsx` | Redirect clients to `/portal` *(2.3.0)* |
 | `App.tsx` | Root providers (Auth, Workspace, Socket, …) *(2.1)* |
 | `routes/AppRoutes.tsx` | Route tree only *(2.1)* |
 | `services/api.ts` | REST client, security version header |
@@ -515,6 +564,9 @@ erDiagram
 | `/teams` | Teams & join requests | `team.view` |
 | `/projects` | Projects, members & teams *(2.1)* | `project.view` |
 | `/workspaces/:id/permissions` | Roles, approvals & member summary | `member.view` |
+| `/billing` | Clients, unbilled hours, invoices | `billing.view` |
+| `/timesheets` | Time calendar and review | `timesheet.view` |
+| `/portal/*` | Client portal *(2.3.0)* | `client` role |
 | `/security` | Security Center | Owner only |
 | `/settings` | Profile & version | — |
 
@@ -532,12 +584,42 @@ erDiagram
 | `services/securityEvents.ts` | Append-only audit log |
 | `services/sessions.ts` | Create, validate, revoke sessions |
 | `services/projects.ts` | Project CRUD, members, team links *(2.1)* |
+| `services/clients.ts` | Billing clients *(2.2.4)* |
+| `services/billing.ts` | Unbilled hours, invoices, payment proof *(2.2.4 / 2.3.0)* |
+| `services/clientPortal.ts` | Portal contacts and data scoping *(2.3.0)* |
 | `services/projectAccess.ts` | Effective project access resolver *(2.1)* |
 | `middleware/auth.ts` | JWT + session validation |
 | `middleware/workspaceAuth.ts` | Permission middleware for routes |
 | `middleware/requestContext.ts` | `X-Request-Id`, security headers |
 | `middleware/rateLimit.ts` | Auth & approval throttling |
 | `migrate.ts` | All schema migrations (run on startup) |
+
+---
+
+## What changed in 2.3.0
+
+| Item | 2.2.4 | 2.3.0 |
+|------|-------|-------|
+| **`client` role** | — | System role for portal users |
+| **`billing.pay`** | — | Pay linked invoices with optional proof |
+| **`workspace_client_contacts`** | — | New table |
+| **Invoice proof** | — | `payment_note` + `payment_proof_*` columns |
+| **Client CRUD** | `billing.manage` | Owner / admin only |
+| **Frontend** | `/billing` for staff | + `/portal` for clients |
+| **Billing UI state** | Lost on refresh | `sessionStorage` via `useSessionState` |
+
+---
+
+## What changed in 2.2.4
+
+| Item | 2.1.1 | 2.2.4 |
+|------|-------|-------|
+| **Timesheet review** | Browser localStorage | `time_entries.billing_status` |
+| **`workspace_clients`** | — | New table |
+| **`invoices`** | — | New table |
+| **`invoice_time_entries`** | — | New table (prevents double billing) |
+| **Billing UI** | Placeholder | Clients, unbilled hours, invoices |
+| **Permissions** | — | `timesheet.review`, `billing.view`, `billing.create`, `billing.manage` |
 
 ---
 
@@ -612,7 +694,8 @@ Structural additions and changes compared to **1.0.0**:
 | Subtasks | `subtask.view`, `subtask.create`, … |
 | Files | `file.view`, `file.upload`, … |
 | Collaboration | `comment.create`, `activity.view`, `notification.view` |
-| Timesheets | `timesheet.view`, `timesheet.create`, … |
+| Timesheets | `timesheet.view`, `timesheet.create`, `timesheet.review`, … |
+| Billing *(2.2.4 / 2.3.0)* | `billing.view`, `billing.create`, `billing.manage`, `billing.pay` |
 | Members | `member.view`, `member.invite`, `member.change_role` |
 
 Full list: `backend/src/permissions/catalog.ts`
@@ -651,9 +734,13 @@ Full list: `backend/src/permissions/catalog.ts`
 | `activity_logs` | Collaboration |
 | `workspace_files` | Files |
 | `time_entries` | Time |
+| `workspace_clients` | Billing *(2.2.4)* |
+| `invoices` | Billing *(2.2.4)* |
+| `invoice_time_entries` | Billing *(2.2.4)* |
+| `workspace_client_contacts` | Client portal *(2.3.0)* |
 | `security_events` | Security |
 
-**Total: 30 tables**
+**Total: 34 tables**
 
 ---
 

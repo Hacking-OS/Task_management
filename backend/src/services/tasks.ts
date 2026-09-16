@@ -5,6 +5,7 @@ import { recordSeverityChange } from "./severityEvents.js";
 import { parseSeverity, SEVERITY_RANK } from "../validation/severity.js";
 import { validateDescription, validatePriority, validateTitle } from "../validation/common.js";
 import { requirePermission, ForbiddenError, listWorkspaceIdsWithPermission } from "./authorization.js";
+import { appendClientTaskScope, assertClientCanAccessTask, canClientAccessTask, isClientPortalUser } from "./clientPortal.js";
 import { validateStatus, getDefaultStatusSlug, getStatus } from "./workspaceStatuses.js";
 import { enrichListWithAssignees, enrichWithAssignees, setAssigneeIds } from "./entityAssignments.js";
 import { notifyEntityWatchers } from "./entityEvents.js";
@@ -29,8 +30,11 @@ export function listTasks(userId: string, workspaceId?: string, severity?: Sever
     params.push(severity);
   }
   sql += " ORDER BY created_at DESC";
-  const tasks = db.prepare(sql).all(...params) as Task[];
-  return sortBySeverity(enrichListWithAssignees("task", tasks));
+  const tasks = enrichListWithAssignees("task", db.prepare(sql).all(...params) as Task[]);
+  return sortBySeverity(tasks.filter((task) => {
+    if (!task.workspace_id || !isClientPortalUser(userId, task.workspace_id)) return true;
+    return canClientAccessTask(userId, task);
+  }));
 }
 
 export function listTasksInWorkspace(userId: string, workspaceId: string, severity?: Severity): Task[] {
@@ -41,6 +45,7 @@ export function listTasksInWorkspace(userId: string, workspaceId: string, severi
     sql += " AND severity = ?";
     params.push(severity);
   }
+  sql = appendClientTaskScope(sql, params, userId, workspaceId);
   sql += " ORDER BY created_at DESC";
   return sortBySeverity(enrichListWithAssignees("task", db.prepare(sql).all(...params) as Task[]));
 }
@@ -50,6 +55,7 @@ export function getTask(userId: string, taskId: string): Task | undefined {
   if (!task?.workspace_id) return undefined;
   try {
     requirePermission(userId, task.workspace_id, "task.view");
+    assertClientCanAccessTask(userId, task.workspace_id, task.id);
     return enrichWithAssignees("task", task);
   } catch {
     return undefined;
@@ -160,6 +166,7 @@ export function updateTask(
 
   const wsId = existing.workspace_id;
   requirePermission(userId, wsId, "task.edit");
+  assertClientCanAccessTask(userId, wsId, taskId);
 
   if (updates.status !== undefined && updates.status !== existing.status) {
     requirePermission(userId, wsId, "task.change_status");

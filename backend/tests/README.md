@@ -2,7 +2,7 @@
 
 Jest + Supertest architecture for code-level, API, and integration testing.
 
-**App version:** aligned with package `2.1.1`.
+**App version:** aligned with package `2.3.0`.
 
 ## Layout
 
@@ -15,7 +15,7 @@ tests/
 │   └── services/            Authorization / socket security unit tests
 ├── permissions/             Permission resolver matrix
 ├── security/                Rate limits, security events
-├── api/                     Supertest HTTP route tests (auth, workspaces, collab, …)
+├── api/                     Supertest HTTP route tests (auth, workspaces, billing, client portal, …)
 ├── integration/             Services, approvals, invitations, notifications, coverage suites
 ├── setup/                   DB env, fixtures, Jest setup, version mock
 └── helpers/                 API agent utilities
@@ -36,7 +36,7 @@ Legacy tsx QA suites remain in `src/tests/` — run via `npm run test:legacy`.
 | `npm run coverage:sync-thresholds` | Rewrite `coverage-thresholds.cjs` from measured summary |
 | `npm run test:legacy` | Original tsx QA orchestrator |
 
-## Coverage thresholds (2.1.1)
+## Coverage thresholds (2.3.0)
 
 Jest loads floors from **`coverage-thresholds.cjs`** (imported by `jest.config.cjs`).
 
@@ -47,7 +47,7 @@ npm run test:coverage
 npm run coverage:sync-thresholds
 ```
 
-Typical measured floors after the 2.1.1 expansion (re-sync after changes):
+Typical measured floors after the 2.3.0 expansion (re-sync after changes):
 
 | Area | Lines (approx.) |
 |------|-----------------|

@@ -95,6 +95,13 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   { code: "timesheet.create", name: "Log Time", description: "Create time entries", group: "Timesheets" },
   { code: "timesheet.edit", name: "Edit Timesheets", description: "Edit time entries", group: "Timesheets" },
   { code: "timesheet.delete", name: "Delete Timesheets", description: "Delete time entries", group: "Timesheets" },
+  { code: "timesheet.review", name: "Review Timesheets", description: "Accept or reject logged time for client billing", group: "Timesheets" },
+
+  // Billing
+  { code: "billing.view", name: "View Billing", description: "View clients, unbilled hours, and invoices", group: "Billing" },
+  { code: "billing.create", name: "Create Invoices", description: "Create client invoices from accepted timesheets", group: "Billing" },
+  { code: "billing.manage", name: "Manage Billing", description: "Mark invoices paid or void and attach proof of payment", group: "Billing" },
+  { code: "billing.pay", name: "Pay Invoices", description: "Record payment and proof of payment on invoices for linked clients", group: "Billing" },
 
   // Members
   { code: "member.view", name: "View Members", description: "View workspace members", group: "Members" },
@@ -136,7 +143,8 @@ const MANAGER = [
   "project.view_all", "project.create", "project.update", "project.manage_members", "project.assign_teams", "project.change_lead",
   "task.delete", "issue.delete", "subtask.delete",
   "workspace.settings",
-  "timesheet.view_all", "timesheet.delete",
+  "timesheet.view_all", "timesheet.delete", "timesheet.review",
+  "billing.view", "billing.create", "billing.manage",
 ];
 
 const ADMIN_APPROVAL_DECIDE = [
@@ -176,6 +184,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     "subtask.view", "subtask.create", "comment.create",
     "team.view",
     "project.view_all", "project.create", "project.update", "project.manage_members", "project.assign_teams", "project.change_lead",
+    "billing.view", "billing.create",
   ],
   designer: [
     ...BASE,
@@ -194,6 +203,15 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, string[]> = {
     "task.add_comment", "comment.create",
   ],
   viewer: [...BASE.filter((p) => !p.startsWith("team.") || p === "team.view"), "team.request_join"],
+  client: [
+    "workspace.view",
+    "task.view", "task.create", "task.edit", "task.change_status", "task.add_comment",
+    "comment.view", "comment.create",
+    "timesheet.view",
+    "billing.view", "billing.pay",
+    "notification.view", "notification.manage",
+    "file.view", "file.download", "file.upload",
+  ],
 };
 
 /** Permissions that default to requiring approval when assigned via role effect. */
@@ -225,6 +243,7 @@ export const SYSTEM_ROLE_SLUGS = [
   "scrum-master",
   "support-engineer",
   "viewer",
+  "client",
 ] as const;
 
 export type SystemRoleSlug = (typeof SYSTEM_ROLE_SLUGS)[number];
@@ -245,6 +264,7 @@ export const SYSTEM_ROLE_NAMES: Record<SystemRoleSlug, string> = {
   "scrum-master": "Scrum Master",
   "support-engineer": "Support Engineer",
   viewer: "Viewer",
+  client: "Client",
 };
 
 /** Legacy slugs mapped when migrating old workspaces. */

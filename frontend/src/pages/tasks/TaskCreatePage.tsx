@@ -11,12 +11,14 @@ import { SeveritySelect } from "../../shared/SeveritySelect";
 import { StatusSelect } from "../../shared/StatusSelect";
 import { AssignUsersField } from "../../shared/userAssignment";
 import { firstFormError, hasFormErrors, validateTaskForm, type FormErrors } from "../../utils/validation";
+import { useAppPaths } from "../../hooks/useAppPaths";
 
 export function TaskCreatePage() {
   const { token } = useAuth();
   const toast = useToast();
   const { activeWorkspace } = useWorkspace();
   const navigate = useNavigate();
+  const paths = useAppPaths();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [status, setStatus] = useState<TaskStatus>("todo");
@@ -68,7 +70,7 @@ export function TaskCreatePage() {
         due_date: dueDate || null,
       });
       toast.created("Task");
-      navigate(`/tasks/${task.id}`);
+      navigate(paths.task(task.id));
     } catch (err) {
       toast.fromError(err, "Could not create task");
       setSubmitError((err as Error).message);
@@ -140,7 +142,7 @@ export function TaskCreatePage() {
         {submitError && <p className="form-error form-summary-error">{submitError}</p>}
 
         <div className="form-actions">
-          <button type="button" className="btn btn-ghost" onClick={() => navigate("/tasks")}>Cancel</button>
+          <button type="button" className="btn btn-ghost" onClick={() => navigate(paths.tasks)}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={loading}>{loading ? "Creating…" : "Create task"}</button>
         </div>
       </form>

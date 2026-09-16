@@ -3,6 +3,7 @@ import type {
   Permission, Severity, SeverityStats, DashboardStats, Subtask, Task, User, Workspace, WorkspaceMember,
   WorkspaceRole, WorkspaceFile, FileCategory, TimeEntry, WorkspaceInvitation,
   WorkspaceTeam, TeamJoinRequest, TeamJoinStatusInfo, TeamAssignment, RolePermissionEffect,
+  BillingClient, BillingSummary, ClientContact, ClientPortalProfile, InvoiceDetail, InvoiceSummary, UnbilledTimeEntry, TimesheetReviewStatus,
 } from "../models/types";
 
 const API = "/api";
@@ -511,6 +512,123 @@ export const api = {
 
   deleteTimeEntry: (token: string, workspaceId: string, entryId: string) =>
     request<void>(`/workspaces/${workspaceId}/time-entries/${entryId}`, { method: "DELETE" }, token),
+
+  reviewTimeEntry: (token: string, workspaceId: string, entryId: string, status: TimesheetReviewStatus) =>
+    request<{ entry: TimeEntry }>(`/workspaces/${workspaceId}/time-entries/${entryId}/review`, {
+      method: "POST",
+      body: JSON.stringify({ status }),
+    }, token),
+
+  reviewTimeEntries: (token: string, workspaceId: string, entryIds: string[], status: TimesheetReviewStatus) =>
+    request<{ entries: TimeEntry[] }>(`/workspaces/${workspaceId}/time-entries/review`, {
+      method: "POST",
+      body: JSON.stringify({ entry_ids: entryIds, status }),
+    }, token),
+
+  listBillingClients: (token: string, workspaceId: string, status?: "active" | "archived" | "all") => {
+    const q = status ? `?status=${status}` : "";
+    return request<{ clients: BillingClient[] }>(`/workspaces/${workspaceId}/clients${q}`, {}, token);
+  },
+
+  createBillingClient: (token: string, workspaceId: string, data: {
+    name: string;
+    email?: string;
+    company?: string;
+    hourly_rate?: number;
+    notes?: string;
+  }) =>
+    request<{ client: BillingClient }>(`/workspaces/${workspaceId}/clients`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }, token),
+
+  updateBillingClient: (token: string, workspaceId: string, clientId: string, data: Partial<Pick<BillingClient, "name" | "email" | "company" | "hourly_rate" | "notes" | "status">>) =>
+    request<{ client: BillingClient }>(`/workspaces/${workspaceId}/clients/${clientId}`, {
+      method: "PATCH",
+      body: JSON.stringify(data),
+    }, token),
+
+  deleteBillingClient: (token: string, workspaceId: string, clientId: string) =>
+    request<void>(`/workspaces/${workspaceId}/clients/${clientId}`, { method: "DELETE" }, token),
+
+  getClientPortal: (token: string, workspaceId: string) =>
+    request<{ portal: ClientPortalProfile }>(`/workspaces/${workspaceId}/portal`, {}, token),
+
+  listClientContacts: (token: string, workspaceId: string) =>
+    request<{ contacts: ClientContact[] }>(`/workspaces/${workspaceId}/client-contacts`, {}, token),
+
+  grantClientPortalAccess: (token: string, workspaceId: string, clientId: string, email: string) =>
+    request<{ contact: ClientContact }>(`/workspaces/${workspaceId}/clients/${clientId}/portal-access`, {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }, token),
+
+  revokeClientPortalAccess: (token: string, workspaceId: string, contactId: string) =>
+    request<void>(`/workspaces/${workspaceId}/client-contacts/${contactId}`, { method: "DELETE" }, token),
+
+  getBillingSummary: (token: string, workspaceId: string) =>
+    request<{ summary: BillingSummary }>(`/workspaces/${workspaceId}/billing/summary`, {}, token),
+
+  listUnbilledEntries: (token: string, workspaceId: string, filters?: { from?: string; to?: string }) => {
+    const params = new URLSearchParams();
+    if (filters?.from) params.set("from", filters.from);
+    if (filters?.to) params.set("to", filters.to);
+    const q = params.toString();
+    return request<{ entries: UnbilledTimeEntry[] }>(`/workspaces/${workspaceId}/billing/unbilled${q ? `?${q}` : ""}`, {}, token);
+  },
+
+  listInvoices: (token: string, workspaceId: string) =>
+    request<{ invoices: InvoiceSummary[] }>(`/workspaces/${workspaceId}/billing/invoices`, {}, token),
+
+  getInvoice: (token: string, workspaceId: string, invoiceId: string) =>
+    request<{ invoice: InvoiceDetail }>(`/workspaces/${workspaceId}/billing/invoices/${invoiceId}`, {}, token),
+
+  createInvoice: (token: string, workspaceId: string, data: {
+    client_id: string;
+    entry_ids: string[];
+    hourly_rate?: number;
+    discount_amount?: number;
+    due_at?: string | null;
+    notes?: string;
+  }) =>
+    request<{ invoice: InvoiceDetail }>(`/workspaces/${workspaceId}/billing/invoices`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }, token),
+
+  updateInvoiceStatus: (token: string, workspaceId: string, invoiceId: string, status: InvoiceSummary["status"]) =>
+    request<{ invoice: InvoiceDetail }>(`/workspaces/${workspaceId}/billing/invoices/${invoiceId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    }, token),
+
+  recordInvoicePayment: (token: string, workspaceId: string, invoiceId: string, data: { note?: string; file?: File | null }) => {
+    const form = new FormData();
+    if (data.note !== undefined) form.append("note", data.note);
+    if (data.file) form.append("proof", data.file);
+    return uploadForm<{ invoice: InvoiceDetail }>(`/workspaces/${workspaceId}/billing/invoices/${invoiceId}/pay`, form, token);
+  },
+
+  fetchInvoiceProof: async (token: string, workspaceId: string, invoiceId: string): Promise<Blob> => {
+    const res = await fetch(`${API}/workspaces/${workspaceId}/billing/invoices/${invoiceId}/proof`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: res.statusText }));
+      throw new Error(body.error ?? "Failed to load payment proof");
+    }
+    return res.blob();
+  },
+
+  downloadInvoiceProof: async (token: string, workspaceId: string, invoiceId: string, filename: string) => {
+    const blob = await api.fetchInvoiceProof(token, workspaceId, invoiceId);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  },
 
   getVersion: () => request<AppVersion>("/version"),
 

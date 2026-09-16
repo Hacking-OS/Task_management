@@ -40,7 +40,7 @@ export function createWorkspaceFixture(prefix = "ws"): WorkspaceFixture {
 
 export function addWorkspaceMember(
   workspaceId: string,
-  roleSlug: "admin" | "developer" | "viewer" | "tech-lead" | "qa-engineer",
+  roleSlug: "admin" | "developer" | "viewer" | "tech-lead" | "qa-engineer" | "client",
   user?: TestUser,
 ): TestUser {
   const member = user ?? createTestUser(roleSlug);

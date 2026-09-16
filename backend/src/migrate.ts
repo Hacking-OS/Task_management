@@ -315,11 +315,13 @@ export function runMigrations(): void {
   migratePermissionSystem();
   migrateSecurityHardening();
   migrateProjects();
+  migrateBilling();
+  migrateClientPortal();
   migrateRelaxApprovalRequestStatus();
   migrateRelaxTeamJoinRequestStatus();
 }
 
-export function migrateProjectPermissions(): void {
+function grantNewCatalogPermissions(match: (code: string) => boolean): void {
   const roles = db.prepare(`
     SELECT id, slug FROM workspace_roles WHERE is_system = 1
   `).all() as { id: string; slug: string }[];
@@ -335,11 +337,27 @@ export function migrateProjectPermissions(): void {
         .map((r) => r.permission_code)
     );
     for (const code of defaults) {
-      if (code.startsWith("project.") && !existing.has(code)) {
+      if (match(code) && !existing.has(code)) {
         insert.run(role.id, code);
       }
     }
   }
+}
+
+export function migrateProjectPermissions(): void {
+  grantNewCatalogPermissions((code) => code.startsWith("project."));
+}
+
+export function migrateBillingPermissions(): void {
+  grantNewCatalogPermissions(
+    (code) => code.startsWith("billing.") || code === "timesheet.review"
+  );
+}
+
+export function migrateClientPortalPermissions(): void {
+  grantNewCatalogPermissions((code) =>
+    code === "billing.pay" || DEFAULT_ROLE_PERMISSIONS.client?.includes(code)
+  );
 }
 
 function migrateProjects(): void {
@@ -387,6 +405,84 @@ function migrateProjects(): void {
   addColumnIfMissing("issues", "project_id", "TEXT");
   addColumnIfMissing("time_entries", "project_id", "TEXT");
   addColumnIfMissing("team_members", "role_in_team", "TEXT NOT NULL DEFAULT 'member'");
+}
+
+function migrateBilling(): void {
+  addColumnIfMissing("time_entries", "billing_status", "TEXT NOT NULL DEFAULT 'pending'");
+  addColumnIfMissing("time_entries", "reviewed_by", "TEXT");
+  addColumnIfMissing("time_entries", "reviewed_at", "TEXT");
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS workspace_clients (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL DEFAULT '',
+      company TEXT NOT NULL DEFAULT '',
+      hourly_rate REAL NOT NULL DEFAULT 0,
+      notes TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'archived')),
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(workspace_id, name)
+    );
+
+    CREATE TABLE IF NOT EXISTS invoices (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      client_id TEXT NOT NULL REFERENCES workspace_clients(id) ON DELETE RESTRICT,
+      number TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'sent' CHECK(status IN ('draft', 'sent', 'paid', 'void')),
+      hourly_rate REAL NOT NULL CHECK(hourly_rate > 0),
+      billable_hours REAL NOT NULL DEFAULT 0,
+      subtotal REAL NOT NULL DEFAULT 0,
+      discount_amount REAL NOT NULL DEFAULT 0,
+      amount REAL NOT NULL DEFAULT 0,
+      notes TEXT NOT NULL DEFAULT '',
+      issued_at TEXT NOT NULL DEFAULT (datetime('now')),
+      due_at TEXT,
+      paid_at TEXT,
+      created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(workspace_id, number)
+    );
+
+    CREATE TABLE IF NOT EXISTS invoice_time_entries (
+      invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+      time_entry_id TEXT NOT NULL REFERENCES time_entries(id) ON DELETE RESTRICT,
+      hours REAL NOT NULL,
+      PRIMARY KEY (invoice_id, time_entry_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_workspace_clients_ws ON workspace_clients(workspace_id, status);
+    CREATE INDEX IF NOT EXISTS idx_invoices_ws ON invoices(workspace_id, status);
+    CREATE INDEX IF NOT EXISTS idx_invoices_client ON invoices(client_id);
+    CREATE INDEX IF NOT EXISTS idx_invoice_time_entries_entry ON invoice_time_entries(time_entry_id);
+    CREATE INDEX IF NOT EXISTS idx_time_entries_billing ON time_entries(workspace_id, billing_status);
+  `);
+
+  addColumnIfMissing("invoices", "payment_note", "TEXT NOT NULL DEFAULT ''");
+  addColumnIfMissing("invoices", "payment_proof_filename", "TEXT");
+  addColumnIfMissing("invoices", "payment_proof_mime", "TEXT");
+  addColumnIfMissing("invoices", "payment_proof_size", "INTEGER");
+  addColumnIfMissing("invoices", "payment_proof_path", "TEXT");
+}
+
+function migrateClientPortal(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS workspace_client_contacts (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      client_id TEXT NOT NULL REFERENCES workspace_clients(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(workspace_id, user_id),
+      UNIQUE(client_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_client_contacts_client ON workspace_client_contacts(client_id);
+    CREATE INDEX IF NOT EXISTS idx_client_contacts_user ON workspace_client_contacts(user_id);
+  `);
 }
 
 function migrateSecurityHardening(): void {

@@ -11,6 +11,7 @@ import notificationRoutes from "./routes/notifications.js";
 import activityLogRoutes from "./routes/activityLogs.js";
 import statsRoutes from "./routes/stats.js";
 import timeEntryRoutes from "./routes/timeEntries.js";
+import billingRoutes from "./routes/billing.js";
 import workspaceRoutes from "./routes/workspaces.js";
 import workspaceCollaborationRoutes, { invitationRouter } from "./routes/workspaceCollaboration.js";
 import workspaceFileRoutes, { fileDownloadRouter } from "./routes/files.js";
@@ -55,6 +56,7 @@ export function createApp(): express.Application {
   app.use("/api/workspaces", workspaceRoutes);
   app.use("/api/workspaces/:workspaceId/files", workspaceFileRoutes);
   app.use("/api/workspaces/:workspaceId/time-entries", timeEntryRoutes);
+  app.use("/api/workspaces/:workspaceId", billingRoutes);
   app.use("/api/workspaces/:workspaceId", workspaceCollaborationRoutes);
   app.use("/api/files", fileDownloadRouter);
   app.use("/api/invitations", invitationRouter);

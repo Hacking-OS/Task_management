@@ -179,6 +179,9 @@ export interface ActivityInput {
   metadata?: Record<string, unknown>;
 }
 
+export type BillingReviewStatus = "pending" | "accepted" | "rejected";
+export type InvoiceStatus = "draft" | "sent" | "paid" | "void";
+
 export interface TimeEntry {
   id: string;
   user_id: string;
@@ -188,8 +191,56 @@ export interface TimeEntry {
   work_date: string;
   hours: number;
   description: string;
+  billing_status: BillingReviewStatus;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  invoice_id: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface BillingClient {
+  id: string;
+  workspace_id: string;
+  name: string;
+  email: string;
+  company: string;
+  hourly_rate: number;
+  notes: string;
+  status: "active" | "archived";
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Invoice {
+  id: string;
+  workspace_id: string;
+  client_id: string;
+  number: string;
+  status: InvoiceStatus;
+  hourly_rate: number;
+  billable_hours: number;
+  subtotal: number;
+  discount_amount: number;
+  amount: number;
+  notes: string;
+  issued_at: string;
+  due_at: string | null;
+  paid_at: string | null;
+  payment_note: string;
+  payment_proof_filename: string | null;
+  payment_proof_mime: string | null;
+  payment_proof_size: number | null;
+  payment_proof_path: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PaymentProofMeta {
+  filename: string;
+  mime_type: string;
+  size: number;
 }
 
 declare global {

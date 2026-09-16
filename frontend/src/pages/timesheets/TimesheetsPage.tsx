@@ -5,9 +5,8 @@ import { useMembers } from "../../context/MembersContext";
 import { useToast } from "../../context/ToastContext";
 import { useWorkspace } from "../../context/WorkspaceContext";
 import { usePermissions } from "../../context/PermissionsContext";
-import { useTimesheetBillingReview } from "../../hooks/useTimesheetBillingReview";
 import { api } from "../../services/api";
-import type { Task, Issue, Subtask, TimeEntry } from "../../models/types";
+import type { Task, Issue, Subtask, TimeEntry, TimesheetReviewStatus } from "../../models/types";
 import { PageHeader } from "../../shared/PageHeader";
 import { TablePageSkeleton } from "../../shared/Skeleton";
 import { EmptyState, ErrorState } from "../../shared/StateBox";
@@ -18,6 +17,7 @@ import { parseDateKey, toDateKey } from "../../utils/calendar";
 import { EntityTypeBadge, EntityTypePicker } from "../../shared/entityType";
 import { TimesheetCalendar } from "./TimesheetCalendar";
 import { TimesheetDayPanel } from "./TimesheetDayPanel";
+import { useAppPaths } from "../../hooks/useAppPaths";
 
 type ViewTab = "calendar" | "list";
 
@@ -37,8 +37,8 @@ export function TimesheetsPage() {
   const toast = useToast();
   const { activeWorkspace } = useWorkspace();
   const { getMemberByUserId } = useMembers();
-  const { hasPermission, isOwner, roleSlug } = usePermissions();
-  const { reviewByEntryId, setEntryStatus, setManyStatus } = useTimesheetBillingReview(activeWorkspace?.id);
+  const { hasPermission, isOwner } = usePermissions();
+  const paths = useAppPaths();
 
   const [entries, setEntries] = useState<TimeEntry[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -53,6 +53,7 @@ export function TimesheetsPage() {
   const [viewTab, setViewTab] = useState<ViewTab>("calendar");
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [dayPanelOpen, setDayPanelOpen] = useState(false);
+  const [reviewing, setReviewing] = useState(false);
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
@@ -64,7 +65,7 @@ export function TimesheetsPage() {
   const [hours, setHours] = useState("1");
   const [description, setDescription] = useState("");
 
-  const canReviewBilling = isOwner || roleSlug === "admin";
+  const canReviewBilling = hasPermission("timesheet.review") || isOwner;
 
   const entityOptions = useMemo(() => {
     if (entityType === "task") return tasks.map((t) => ({ id: t.id, label: t.title }));
@@ -86,8 +87,12 @@ export function TimesheetsPage() {
         api.listTimeEntries(token, activeWorkspace.id),
         api.getTimeSummary(token, activeWorkspace.id),
         api.getTasks(token, activeWorkspace.id),
-        api.getIssues(token, activeWorkspace.id),
-        api.getSubtasks(token, { workspace_id: activeWorkspace.id }),
+        hasPermission("issue.view")
+          ? api.getIssues(token, activeWorkspace.id).catch(() => ({ issues: [] as Issue[] }))
+          : Promise.resolve({ issues: [] as Issue[] }),
+        hasPermission("subtask.view")
+          ? api.getSubtasks(token, { workspace_id: activeWorkspace.id }).catch(() => ({ subtasks: [] as Subtask[] }))
+          : Promise.resolve({ subtasks: [] as Subtask[] }),
       ]);
       setEntries(e.entries);
       setSummary(s.summary);
@@ -99,7 +104,7 @@ export function TimesheetsPage() {
     } finally {
       setLoading(false);
     }
-  }, [token, activeWorkspace]);
+  }, [token, activeWorkspace, hasPermission]);
 
   useEffect(() => {
     void load();
@@ -181,11 +186,40 @@ export function TimesheetsPage() {
     }
   };
 
-  const handleReviewAll = (status: "accepted" | "rejected") => {
-    if (!selectedDate) return;
-    const ids = entries.filter((e) => e.work_date === selectedDate).map((e) => e.id);
-    setManyStatus(ids, status);
-    toast.success(status === "accepted" ? "Day accepted for billing" : "Day rejected for billing");
+  const handleReviewEntry = async (entryId: string, status: TimesheetReviewStatus) => {
+    if (!token || !activeWorkspace) return;
+    setReviewing(true);
+    try {
+      await api.reviewTimeEntry(token, activeWorkspace.id, entryId, status);
+      await load();
+      toast.success(
+        status === "accepted"
+          ? "Entry accepted for billing"
+          : status === "rejected"
+            ? "Entry rejected for billing"
+            : "Review reset"
+      );
+    } catch (err) {
+      toast.fromError(err, "Could not update billing review");
+    } finally {
+      setReviewing(false);
+    }
+  };
+
+  const handleReviewAll = async (status: "accepted" | "rejected") => {
+    if (!token || !activeWorkspace || !selectedDate) return;
+    const ids = entries.filter((e) => e.work_date === selectedDate && !e.invoice_id).map((e) => e.id);
+    if (ids.length === 0) return;
+    setReviewing(true);
+    try {
+      await api.reviewTimeEntries(token, activeWorkspace.id, ids, status);
+      await load();
+      toast.success(status === "accepted" ? "Day accepted for billing" : "Day rejected for billing");
+    } catch (err) {
+      toast.fromError(err, "Could not update billing review");
+    } finally {
+      setReviewing(false);
+    }
   };
 
   if (!activeWorkspace) return <EmptyState message="Select or create a workspace to continue." />;
@@ -196,13 +230,15 @@ export function TimesheetsPage() {
     <div>
       <PageHeader
         title="Timesheets"
-        subtitle={`${summary.totalHours.toFixed(1)} hours logged · ${summary.entryCount} entries`}
+        subtitle={paths.portal
+          ? `${summary.totalHours.toFixed(1)} hours on your tasks and invoices · ${summary.entryCount} entries`
+          : `${summary.totalHours.toFixed(1)} hours logged · ${summary.entryCount} entries`}
       />
 
       {canReviewBilling && (
         <p className="timesheet-billing-hint muted">
-          Click a calendar day with logged time to review entries for billing.{" "}
-          <Link to="/billing">Billing module</Link> is in development.
+          Click a calendar day with logged time to accept or reject hours for client invoicing.{" "}
+          <Link to={paths.billing}>Open billing</Link> to invoice accepted timesheets.
         </p>
       )}
 
@@ -333,6 +369,7 @@ export function TimesheetsPage() {
                 <th>Type</th>
                 <th>Item</th>
                 <th>Hours</th>
+                <th>Billing</th>
                 <th>Description</th>
                 <th>User</th>
                 {hasPermission("timesheet.delete") && <th>Actions</th>}
@@ -345,6 +382,15 @@ export function TimesheetsPage() {
                   <td><EntityTypeBadge type={entry.entity_type} compact /></td>
                   <td>{resolveEntryLabel(entry, tasks, issues, subtasks)}</td>
                   <td>{entry.hours.toFixed(2)}</td>
+                  <td>
+                    {entry.invoice_id
+                      ? "Billed"
+                      : entry.billing_status === "accepted"
+                        ? "Accepted"
+                        : entry.billing_status === "rejected"
+                          ? "Rejected"
+                          : "Pending"}
+                  </td>
                   <td>{entry.description || "—"}</td>
                   <td>{entry.user_id === user?.id ? "You" : resolveUserLabel(entry.user_id)}</td>
                   {hasPermission("timesheet.delete") && (
@@ -356,7 +402,7 @@ export function TimesheetsPage() {
               ))}
               {filteredEntries.length === 0 && (
                 <tr>
-                  <td colSpan={hasPermission("timesheet.delete") ? 7 : 6} className="muted">
+                  <td colSpan={hasPermission("timesheet.delete") ? 8 : 7} className="muted">
                     {selectedDate ? "No time entries on this day." : "No time entries yet."}
                   </td>
                 </tr>
@@ -376,19 +422,10 @@ export function TimesheetsPage() {
         currentUserId={user?.id}
         resolveUserLabel={resolveUserLabel}
         canReview={canReviewBilling}
-        reviewByEntryId={reviewByEntryId}
+        reviewing={reviewing}
         onClose={closeDayPanel}
-        onReviewEntry={(entryId, status) => {
-          setEntryStatus(entryId, status);
-          toast.success(
-            status === "accepted"
-              ? "Entry accepted for billing"
-              : status === "rejected"
-                ? "Entry rejected for billing"
-                : "Review reset"
-          );
-        }}
-        onReviewAll={handleReviewAll}
+        onReviewEntry={(entryId, status) => { void handleReviewEntry(entryId, status); }}
+        onReviewAll={(status) => { void handleReviewAll(status); }}
         canDelete={hasPermission("timesheet.delete")}
         onDelete={remove}
       />

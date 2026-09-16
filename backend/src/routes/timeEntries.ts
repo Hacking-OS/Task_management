@@ -15,10 +15,11 @@ router.get("/", requireWorkspacePerm("timesheet.view"), (req, res) => {
       user_id: req.query.user_id as string | undefined,
       from: req.query.from as string | undefined,
       to: req.query.to as string | undefined,
+      billing_status: req.query.billing_status as string | undefined,
     });
     res.json({ entries });
   } catch (error) {
-    handleServiceError(res, error);
+    handleServiceError(res, error, req);
   }
 });
 
@@ -39,7 +40,35 @@ router.post("/", requireWorkspacePerm("timesheet.create"), (req, res) => {
     const entry = timeEntryService.createTimeEntry(req.userId!, workspaceIdParam(req.params), req.body);
     res.status(201).json({ entry });
   } catch (error) {
-    handleServiceError(res, error);
+    handleServiceError(res, error, req);
+  }
+});
+
+router.post("/review", requireWorkspacePerm("timesheet.review"), (req, res) => {
+  try {
+    const entries = timeEntryService.reviewTimeEntries(
+      req.userId!,
+      workspaceIdParam(req.params),
+      req.body.entry_ids,
+      req.body.status
+    );
+    res.json({ entries });
+  } catch (error) {
+    handleServiceError(res, error, req);
+  }
+});
+
+router.post("/:entryId/review", requireWorkspacePerm("timesheet.review"), (req, res) => {
+  try {
+    const entry = timeEntryService.reviewTimeEntry(
+      req.userId!,
+      workspaceIdParam(req.params),
+      String(req.params.entryId),
+      req.body.status
+    );
+    res.json({ entry });
+  } catch (error) {
+    handleServiceError(res, error, req);
   }
 });
 

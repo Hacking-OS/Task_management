@@ -7,6 +7,7 @@ test.describe("Regression smoke", () => {
     await app.gotoDashboard();
     await app.gotoProjects();
     await app.gotoTeams();
+    await app.gotoBilling();
     await app.gotoSettings();
     await expect(page.locator(".page-header").first()).toBeVisible();
   });

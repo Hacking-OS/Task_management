@@ -1,6 +1,7 @@
 import bcrypt from "bcryptjs";
 import { db } from "../db.js";
-import { addMember } from "./authorization.js";
+import { addMember, getMembership } from "./authorization.js";
+import { getRoleBySlug } from "./workspaceRoles.js";
 import { ActivityLogger } from "./activityLogger.js";
 import { seedDefaultRoles } from "./workspaceRoles.js";
 import { seedDefaultStatuses } from "./workspaceStatuses.js";
@@ -225,6 +226,133 @@ function backfillAcmeProjectsIfMissing(): void {
   const memberIds: Record<string, string> = {};
   for (const row of rows) memberIds[row.username] = row.id;
   seedAcmeProjects(ws.user_id, ws.id, memberIds);
+}
+
+function seedAcmeBilling(wsId: string, ownerId: string): void {
+  const existing = db.prepare(`
+    SELECT COUNT(*) AS c FROM workspace_clients WHERE workspace_id = ?
+  `).get(wsId) as { c: number };
+  if (existing.c > 0) return;
+
+  const northwindId = crypto.randomUUID();
+  const harborId = crypto.randomUUID();
+  db.prepare(`
+    INSERT INTO workspace_clients (id, workspace_id, name, email, company, hourly_rate, notes)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    northwindId,
+    wsId,
+    "Northwind Retail",
+    "ap@northwind.example",
+    "Northwind Retail Ltd",
+    125,
+    "Primary product client — invoice accepted timesheets monthly."
+  );
+  db.prepare(`
+    INSERT INTO workspace_clients (id, workspace_id, name, email, company, hourly_rate, notes)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    harborId,
+    wsId,
+    "Harbor Logistics",
+    "billing@harbor.example",
+    "Harbor Logistics Co",
+    95,
+    "Support and integrations retainer."
+  );
+
+  const pending = db.prepare(`
+    SELECT id, hours FROM time_entries
+    WHERE workspace_id = ? AND billing_status = 'pending'
+    ORDER BY work_date ASC, created_at ASC
+  `).all(wsId) as { id: string; hours: number }[];
+
+  const toAccept = pending.slice(0, Math.max(3, pending.length - 1));
+  const now = new Date().toISOString().slice(0, 19).replace("T", " ");
+  const accept = db.prepare(`
+    UPDATE time_entries
+    SET billing_status = 'accepted', reviewed_by = ?, reviewed_at = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `);
+  for (const entry of toAccept) accept.run(ownerId, now, entry.id);
+
+  const invoiceEntries = toAccept.slice(0, 2);
+  if (invoiceEntries.length === 0) return;
+
+  const hours = Math.round(invoiceEntries.reduce((sum, e) => sum + e.hours, 0) * 100) / 100;
+  const rate = 125;
+  const amount = Math.round(hours * rate * 100) / 100;
+  const invoiceId = crypto.randomUUID();
+  const stamp = new Date();
+  const number = `INV-${stamp.getUTCFullYear()}${String(stamp.getUTCMonth() + 1).padStart(2, "0")}-0001`;
+  db.prepare(`
+    INSERT INTO invoices (
+      id, workspace_id, client_id, number, status, hourly_rate, billable_hours,
+      subtotal, discount_amount, amount, notes, due_at, created_by
+    ) VALUES (?, ?, ?, ?, 'sent', ?, ?, ?, 0, ?, ?, date('now', '+14 days'), ?)
+  `).run(
+    invoiceId,
+    wsId,
+    northwindId,
+    number,
+    rate,
+    hours,
+    amount,
+    amount,
+    "Accepted timesheets for product engineering.",
+    ownerId
+  );
+  const link = db.prepare(`
+    INSERT INTO invoice_time_entries (invoice_id, time_entry_id, hours) VALUES (?, ?, ?)
+  `);
+  for (const entry of invoiceEntries) link.run(invoiceId, entry.id, entry.hours);
+}
+
+function backfillAcmeBillingIfMissing(): void {
+  const ws = db.prepare(`
+    SELECT id, user_id FROM workspaces WHERE name = ?
+  `).get(DEMO_WORKSPACE_NAME) as { id: string; user_id: string } | undefined;
+  if (!ws) return;
+  seedAcmeBilling(ws.id, ws.user_id);
+}
+
+function seedAcmeClientPortal(wsId: string): void {
+  const username = "client.pat";
+  const email = "pat@northwind.example";
+  const userId = ensureUser(username, email);
+  const role = getRoleBySlug(wsId, "client");
+  if (!role) return;
+  if (!getMembership(userId, wsId)) {
+    addMember(wsId, userId, role.id);
+  }
+  const northwind = db.prepare(`
+    SELECT id FROM workspace_clients WHERE workspace_id = ? AND name = ?
+  `).get(wsId, "Northwind Retail") as { id: string } | undefined;
+  if (!northwind) return;
+  const existing = db.prepare(`
+    SELECT id FROM workspace_client_contacts WHERE workspace_id = ? AND user_id = ?
+  `).get(wsId, userId) as { id: string } | undefined;
+  if (!existing) {
+    db.prepare(`
+      INSERT INTO workspace_client_contacts (id, workspace_id, client_id, user_id)
+      VALUES (?, ?, ?, ?)
+    `).run(crypto.randomUUID(), wsId, northwind.id, userId);
+  }
+  const taskExists = db.prepare(`
+    SELECT id FROM tasks WHERE workspace_id = ? AND user_id = ? AND title = ?
+  `).get(wsId, userId, "Portal follow-up: invoice questions") as { id: string } | undefined;
+  if (!taskExists) {
+    db.prepare(`
+      INSERT INTO tasks (id, user_id, workspace_id, title, description, status, priority, severity, due_date)
+      VALUES (?, ?, ?, ?, ?, 'todo', 'medium', 'medium', date('now', '+10 days'))
+    `).run(
+      crypto.randomUUID(),
+      userId,
+      wsId,
+      "Portal follow-up: invoice questions",
+      "Client-created task from the Northwind portal."
+    );
+  }
 }
 
 function seedWorkItems(
@@ -549,6 +677,8 @@ export function seedDemoData(): void {
     | undefined;
   if (existingWs) {
     backfillAcmeProjectsIfMissing();
+    backfillAcmeBillingIfMissing();
+    seedAcmeClientPortal(existingWs.id);
     return;
   }
 
@@ -586,6 +716,8 @@ export function seedDemoData(): void {
   seedAcmeProjects(ownerId, ACME_WORKSPACE_ID, memberIds);
   const { taskIds, issueIds } = seedWorkItems(ACME_WORKSPACE_ID, userIds);
   seedCommentsAndTime(ACME_WORKSPACE_ID, userIds, taskIds, issueIds);
+  seedAcmeBilling(ACME_WORKSPACE_ID, userIds.demo);
+  seedAcmeClientPortal(ACME_WORKSPACE_ID);
 
   const startupOwnerId = userIds.startup;
   const startupRoles = seedWorkspace(
@@ -630,6 +762,9 @@ Onboarding / invite test accounts:
   newuser / ${DEMO_PASSWORD}  — no workspace, pending Acme invite (code: ${SEED_INVITE_CODES.newUserAcme})
   orphan  / ${DEMO_PASSWORD}  — no workspace, no invites (create workspace flow)
   freelancer / ${DEMO_PASSWORD} — Acme member + pending Startup Labs owner invite (code: ${SEED_INVITE_CODES.freelancerStartup})
+
+Client portal:
+  client.pat / ${DEMO_PASSWORD} — Northwind Retail portal (tasks, bills, timesheets)
 
 Second workspace:
   startup / ${DEMO_PASSWORD} — Startup Labs owner (${STARTUP_WORKSPACE_ID})

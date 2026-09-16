@@ -22,7 +22,7 @@ function filterNavItems(items: NavItem[], hasPermission: (c: string) => boolean,
 export function AppLayout() {
   const { user, logout } = useAuth();
   const { activeWorkspace, workspaces, loading: wsLoading, switching } = useWorkspace();
-  const { hasPermission, hasAnyPermission, roleName, workspaceName, isOwner, roleSlug } = usePermissions();
+  const { hasPermission, hasAnyPermission, roleName, workspaceName, isOwner } = usePermissions();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -59,9 +59,7 @@ export function AppLayout() {
         [
           { to: "/files", label: "Files", icon: "files", permission: "file.view" },
           { to: "/timesheets", label: "Timesheets", icon: "tasks", permission: "timesheet.view" },
-          ...(isOwner || roleSlug === "admin"
-            ? [{ to: "/billing", label: "Billing", icon: "files" as IconName }]
-            : []),
+          { to: "/billing", label: "Billing", icon: "files", permission: "billing.view" },
           { to: "/workspaces", label: "Overview", icon: "workspaces" },
           ...(activeWorkspace
             ? [

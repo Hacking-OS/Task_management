@@ -72,6 +72,23 @@ describe("time entry API", () => {
     expect(afterList.body.entries.some((e: { id: string }) => e.id === entryId)).toBe(false);
   });
 
+  it("persists billing review status on the server", async () => {
+    const task = await createTask(fixture.owner, fixture.id);
+    const createRes = await agent
+      .post(`/api/workspaces/${fixture.id}/time-entries`)
+      .set(authHeader(fixture.owner.accessToken))
+      .send({ entity_type: "task", entity_id: task.id, work_date: "2026-03-02", hours: 1 })
+      .expect(201);
+    const entryId = createRes.body.entry.id as string;
+
+    const reviewed = await agent
+      .post(`/api/workspaces/${fixture.id}/time-entries/${entryId}/review`)
+      .set(authHeader(fixture.owner.accessToken))
+      .send({ status: "accepted" })
+      .expect(200);
+    expect(reviewed.body.entry.billing_status).toBe("accepted");
+  });
+
   it("rejects unauthenticated access", async () => {
     await agent.get(`/api/workspaces/${fixture.id}/time-entries`).expect(401);
     await agent.post(`/api/workspaces/${fixture.id}/time-entries`).send({}).expect(401);

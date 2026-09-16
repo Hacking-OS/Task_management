@@ -8,6 +8,83 @@ For a full map of database entities, relationships, and structural changes, see 
 
 ---
 
+## [2.3.0] — 2026-09-17
+
+Minor release: **client portal**, payment proof on invoices, owner/admin-only client management, and billing page session persistence.
+
+### Added
+
+#### Client portal
+- **`client` system role** — scoped to tasks they create or are assigned, their invoices, and related timesheets
+- **`billing.pay` permission** — record payment and proof on invoices for linked clients
+- **`workspace_client_contacts`** — one portal user per workspace, linked to a billing client
+- **`/portal` UI** — separate layout from the internal workspace (tasks, timesheets, bills, notifications)
+- **Grant / revoke portal access** — workspace owners and admins link a registered user from **Billing → Clients**
+- Demo account **`client.pat` / `demo1234`** — Northwind Retail portal
+
+#### Billing
+- **Proof of payment** — attach PDF or image when marking an invoice paid; view and download later
+- **Payment note** — optional reference on the invoice
+- **Inline invoice and client validation** — required fields show errors instead of a silent disabled submit
+
+### Changed
+
+- **Client CRUD** is owner/admin only (no longer `billing.manage` for managers)
+- **Billing page** restores tab, selections, and form fields from `sessionStorage` after refresh
+- Clients with the portal role are redirected to `/portal` and cannot open the internal workspace chrome
+- Invoice pay endpoint accepts `billing.manage` or `billing.pay`
+
+### API
+
+- `GET /api/workspaces/:id/portal`
+- `GET /api/workspaces/:id/client-contacts`
+- `POST /api/workspaces/:id/clients/:clientId/portal-access`
+- `DELETE /api/workspaces/:id/client-contacts/:contactId`
+- `POST /api/workspaces/:id/billing/invoices/:invoiceId/pay` (multipart proof)
+- `GET /api/workspaces/:id/billing/invoices/:invoiceId/proof`
+
+### Documentation
+
+- README, CHANGELOG, ENTITIES, and SUMMARY updated for **2.3.0**
+
+---
+
+## [2.2.4] — 2026-09-16
+
+Patch/development release: client invoicing from **accepted timesheets**, server-side billing review, and related billing fixes.
+
+### Added
+
+#### Timesheets & billing
+- **Server-side timesheet review** — accept / reject / reset is stored on `time_entries.billing_status` (no more localStorage)
+- **`timesheet.review` permission** — managers, admins, and owners can approve hours for invoicing
+- **Workspace clients** — name, email, company, default hourly rate, active/archived
+- **Invoices from accepted time** — create a client invoice from selected unbilled accepted entries
+- **Double-billing guard** — billed hours stay locked until the invoice is voided
+- **Invoice status** — sent, paid, void (void returns hours to unbilled)
+- **`BillingPage`** — unbilled hours, invoice list/detail, and client management (`/billing`)
+- Permissions: `billing.view`, `billing.create`, `billing.manage`
+
+### Fixed
+
+- Timesheet billing review survived only in the browser; it is now workspace-authoritative
+- Billing nav and route now use `billing.view` instead of a hard-coded owner/admin check
+- Billed time entries can no longer be edited or deleted
+- Changing hours or work date on an accepted entry returns it to pending review
+
+### API
+
+- `POST /api/workspaces/:id/time-entries/review`
+- `POST /api/workspaces/:id/time-entries/:entryId/review`
+- `/api/workspaces/:id/clients`
+- `/api/workspaces/:id/billing/summary|unbilled|invoices`
+
+### Documentation
+
+- README, CHANGELOG, and ENTITIES updated for **2.2.4**
+
+---
+
 ## [2.1.1] — 2026-09-05
 
 Patch release: Jest coverage expansion, honest coverage thresholds, project detail loading fix, and timesheet billing review UI (billing module placeholder).

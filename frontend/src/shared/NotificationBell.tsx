@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useNotifications } from "../context/NotificationContext";
 import { NotificationItem } from "./NotificationItem";
 import { Icon } from "./icons/Icon";
+import { useAppPaths } from "../hooks/useAppPaths";
 
 export function NotificationBell() {
   const {
@@ -15,6 +16,7 @@ export function NotificationBell() {
     rejectInvite,
   } = useNotifications();
   const [open, setOpen] = useState(false);
+  const paths = useAppPaths();
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -60,7 +62,7 @@ export function NotificationBell() {
         <div className="bell-dropdown card bell-dropdown-enter">
           <div className="bell-dropdown-header">
             <strong>Notifications</strong>
-            <Link to="/notifications" onClick={() => setOpen(false)}>View all</Link>
+            <Link to={paths.notifications} onClick={() => setOpen(false)}>View all</Link>
           </div>
           {bellNotifications.length === 0 ? (
             <p className="muted pad-sm">No notifications</p>

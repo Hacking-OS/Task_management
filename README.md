@@ -1,8 +1,8 @@
 # Jellyfish Workspace (TMS)
 
-**Version 2.1.1**
+**Version 2.3.0**
 
-A full-stack **Task Management System** for multi-workspace teams — manage **tasks**, **issues**, **subtasks**, **files**, **timesheets**, **notifications**, and **activity** with tri-state RBAC, approval flows, teams, and server-authoritative security.
+A full-stack **Task Management System** for multi-workspace teams — manage **tasks**, **issues**, **subtasks**, **files**, **timesheets**, **billing**, a **client portal**, **notifications**, and **activity** with tri-state RBAC, approval flows, teams, and server-authoritative security.
 
 > **Disclaimer — overview only.** This README is provided for informational and overview purposes only. The software is supplied **as is**, with **no warranty or guarantee** of any kind, express or implied, including but not limited to fitness for a particular purpose, accuracy, availability, or uninterrupted operation. Use at your own risk.
 
@@ -17,6 +17,28 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes and [ENTITIES.md](ENTITIES.md
 | Tests | Jest + Supertest (backend), RTL (frontend), Playwright E2E |
 
 ---
+
+## What's new in 2.3.0
+
+- **Client portal** — linked clients sign in to `/portal` (not the internal workspace) to create tasks, pay invoices, and view related timesheets
+- **`client` role + `billing.pay`** — portal users only see their own tasks, invoices, and billed hours
+- **Grant portal access** — owners and admins link a registered user to a billing client from **Billing → Clients**
+- **Proof of payment** — attach a PDF or image when marking an invoice paid
+- **Client management** — add/archive clients is owner and admin only
+- **Billing refresh** — the billing page keeps tab, selections, and form fields in `sessionStorage`
+
+See [CHANGELOG.md](CHANGELOG.md) for the full 2.3.0 notes.
+
+## What's new in 2.2.4
+
+- **Client invoicing** — create invoices from timesheets that were **accepted** for billing
+- **Server-side review** — accept / reject hours from the timesheet day panel (stored on the entry, not in the browser)
+- **Clients** — workspace billing clients with a default hourly rate
+- **Invoice lifecycle** — sent → paid, or void to return hours to unbilled
+- **Double-billing lock** — billed entries cannot be edited, deleted, or invoiced again
+- Permissions: `timesheet.review`, `billing.view`, `billing.create`, `billing.manage`
+
+See [CHANGELOG.md](CHANGELOG.md) for the full 2.2.4 notes.
 
 ## What's new in 2.1.1
 
@@ -83,7 +105,7 @@ Stop the backend first, then:
 npm run reset-db
 ```
 
-This recreates `backend/data/app.db` with demo workspaces, users, teams, tasks, and permissions.
+This recreates `backend/data/app.db` with demo workspaces, users, teams, tasks, billing clients, and the client portal user.
 
 ### Security tests
 
@@ -118,12 +140,14 @@ npm run test:integration
 
 ```
 Sign in
-  → Workspace selector (or auto-activate if only one workspace)
+  → If role is Client: /portal (tasks, timesheets, bills)
+  → Otherwise: workspace selector (or auto-activate if only one workspace)
   → Active workspace context
   → Dashboard, tasks, issues, teams, permissions, etc.
 ```
 
 - All **permissions**, **roles**, and **teams** are scoped to the **active workspace**
+- **Client** members are kept on `/portal` and cannot open the internal workspace chrome
 - Switching workspaces reloads permissions and realtime subscriptions
 - If workspace access is revoked, the app clears cached data and returns to the workspace selector
 
@@ -137,6 +161,7 @@ All demo users share password **`demo1234`**.
 |----------|----------------|
 | `demo` | Owner of **Acme Software** (primary demo workspace) |
 | `alex.admin` | Admin at Acme |
+| `client.pat` | **Client portal** for Northwind Retail — tasks, bills, timesheets |
 | `freelancer` | Member at Acme |
 | `startup` | Owner of **Startup Labs** (second workspace) |
 | `newuser` | No workspace — use invite code `ACMEJOIN` to join Acme |
@@ -168,8 +193,9 @@ PY-BOT/
 ├── frontend/                   React SPA
 │   └── src/
 │       ├── pages/              App screens (tasks, timesheets, billing, projects, …)
+│       ├── layouts/            AppLayout, ClientPortalLayout
 │       ├── context/            Auth, workspace, permissions, approvals, notifications
-│       ├── shared/             PermissionGate, WorkspaceSwitcher, assignee pickers, …
+│       ├── shared/             PermissionGate, WorkspaceSwitcher, ClientExperienceGuard, …
 │       └── services/api.ts     API client
 ├── CHANGELOG.md
 ├── ENTITIES.md              Database entities, relationships & 2.0 structure
@@ -219,8 +245,9 @@ PY-BOT/
 - **Dashboard** — stats, severity charts, completion progress, recent activity
 - **Files** — upload/download attachments per entity
 - **Timesheets** — log hours against tasks, issues, or subtasks; **calendar** with day side panel
-- **Timesheet billing review** *(2.1.1)* — owners/admins accept or reject day entries for billing (client-side until billing APIs ship)
-- **Billing** *(2.1.1)* — `/billing` placeholder marked **In development**
+- **Timesheet billing review** *(2.2.4)* — accept or reject day entries for billing (server-side)
+- **Billing** *(2.2.4 / 2.3.0)* — clients, unbilled accepted hours, invoices, and proof of payment at `/billing`
+- **Client portal** *(2.3.0)* — `/portal` for linked clients (tasks, bills/payments, timesheets)
 - **Settings** — profile avatar, account info, application version, active workspace details, effective permissions
 - **Toasts** — success/error/warning feedback across operations
 
@@ -252,7 +279,7 @@ Frontend state, JWT claims, and WebSocket subscriptions are **not** security bou
 
 ### Examples
 
-`task.view`, `task.create`, `task.delete`, `issue.edit`, `member.view`, `team.manage`, `approval.decide.task.delete`, `workspace.delete`, `file.upload`, `activity.view`
+`task.view`, `task.create`, `task.delete`, `issue.edit`, `member.view`, `team.manage`, `approval.decide.task.delete`, `workspace.delete`, `file.upload`, `activity.view`, `billing.pay`
 
 ---
 
@@ -303,7 +330,10 @@ Authenticated connections join `user:{userId}`. Workspace channels require an ex
 | Activity | `/api/activity-logs` |
 | Stats | `/api/stats` |
 | Files | `/api/workspaces/:id/files`, `/api/files/:id` |
-| Timesheets | `/api/workspaces/:id/time-entries` |
+| Timesheets | `/api/workspaces/:id/time-entries`, `.../time-entries/review` |
+| Clients | `/api/workspaces/:id/clients` |
+| Client portal | `/api/workspaces/:id/portal`, `.../client-contacts`, `.../clients/:id/portal-access` |
+| Billing | `/api/workspaces/:id/billing/summary`, `.../unbilled`, `.../invoices`, `.../invoices/:id/pay`, `.../proof` |
 | Projects | `/api/workspaces/:id/projects`, `.../projects/:projectId/members`, `.../teams` |
 | Workspace overview | `/api/workspaces/:id/overview` |
 | Member summary | `/api/workspaces/:id/members/:memberId/summary` |
@@ -313,7 +343,7 @@ All protected routes require `Authorization: Bearer <token>`.
 
 Workspace-scoped operations validate that the authenticated user is a member and that resources belong to the requested workspace. Denied requests may include `permission`, `approval_available`, `security_version`, and `requestId`.
 
-**Note:** Application version `2.1.1` does **not** change URL paths — routes remain `/api/*` (no `/api/v2`). Frontend billing UI is at `/billing` (placeholder).
+**Note:** Application version `2.3.0` does **not** change API URL prefixes — routes remain `/api/*` (no `/api/v2`). Internal billing UI is at `/billing`. Client members use `/portal`.
 
 ---
 
@@ -330,7 +360,7 @@ Workspace-scoped operations validate that the authenticated user is a member and
 
 ## Screenshots
 
-25 UI screenshots (demo account `demo` / `demo1234`) live in [`screenshots/`](screenshots/) — including permissions, **approval flows**, task/issue detail, teams/projects, timesheet day panel, billing, and security. Index: [`screenshots/README.md`](screenshots/README.md).
+31 UI screenshots live in [`screenshots/`](screenshots/) — staff screens (`demo` / `demo1234`) plus the **client portal** (`client.pat` / `demo1234`). Index: [`screenshots/README.md`](screenshots/README.md).
 
 ```powershell
 npm run capture:screenshots

@@ -12,12 +12,14 @@ import { SeveritySelect } from "../../shared/SeveritySelect";
 import { StatusSelect } from "../../shared/StatusSelect";
 import { AssignUsersField, assigneeIdsFrom } from "../../shared/userAssignment";
 import { firstFormError, hasFormErrors, validateTaskForm, type FormErrors } from "../../utils/validation";
+import { useAppPaths } from "../../hooks/useAppPaths";
 
 export function TaskEditPage() {
   const { taskId } = useParams<{ taskId: string }>();
   const { token } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
+  const paths = useAppPaths();
   const [task, setTask] = useState<Task | null>(null);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -82,7 +84,7 @@ export function TaskEditPage() {
         due_date: dueDate || null,
       });
       toast.updated("Task");
-      navigate(`/tasks/${updated.id}`);
+      navigate(paths.task(updated.id));
     } catch (err) {
       toast.fromError(err, "Could not update task");
       setSubmitError((err as Error).message);
@@ -156,7 +158,7 @@ export function TaskEditPage() {
         {submitError && <p className="form-error form-summary-error">{submitError}</p>}
 
         <div className="form-actions">
-          <button type="button" className="btn btn-ghost" onClick={() => navigate(`/tasks/${taskId}`)}>Cancel</button>
+          <button type="button" className="btn btn-ghost" onClick={() => navigate(paths.task(taskId ?? ""))}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? "Saving…" : "Save changes"}</button>
         </div>
       </form>

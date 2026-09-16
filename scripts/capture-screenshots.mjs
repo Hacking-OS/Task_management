@@ -49,7 +49,7 @@ async function shot(page, name) {
 const idInput = 'form.login-form input[autocomplete="username"]';
 const passInput = 'form.login-form input[type="password"]';
 
-async function loginViaUi(page) {
+async function loginViaUi(page, username = user, password = pass) {
   await page.goto(`${appUrl}/login`, { waitUntil: "domcontentloaded", timeout: 60000 });
   await page.waitForSelector(idInput, { timeout: 20000 });
   // Ensure Sign in tab (not the submit button)
@@ -57,9 +57,9 @@ async function loginViaUi(page) {
   if (await signInTab.count()) await signInTab.click();
 
   await page.locator(idInput).fill("");
-  await page.locator(idInput).pressSequentially(user, { delay: 15 });
+  await page.locator(idInput).pressSequentially(username, { delay: 15 });
   await page.locator(passInput).fill("");
-  await page.locator(passInput).pressSequentially(pass, { delay: 15 });
+  await page.locator(passInput).pressSequentially(password, { delay: 15 });
 
   const loginRes = page.waitForResponse(
     (r) => r.url().includes("/api/auth/login") && r.request().method() === "POST",
@@ -240,7 +240,58 @@ async function main() {
   await capture("23-billing", "/billing");
   await capture("24-security", "/security");
   await capture("25-settings", "/settings");
+  await capture("26-billing-clients", "/billing", async (p) => {
+    const tab = p.getByRole("tab", { name: /Clients/i }).first();
+    if (await tab.count()) {
+      await tab.click();
+      await p.getByRole("heading", { name: /Client portal access/i }).waitFor({ timeout: 8000 }).catch(() => {});
+      await settle(p, 900);
+    }
+  });
 
+  let portalTaskId = null;
+  const portalContext = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 1,
+  });
+  const portalPage = await portalContext.newPage();
+  portalPage.setDefaultTimeout(45000);
+
+  async function capturePortal(name, routePath, after) {
+    try {
+      console.log(`→ ${name}: ${routePath}`);
+      await softGoto(portalPage, routePath);
+      if (after) await after(portalPage);
+      await shot(portalPage, name);
+      ok += 1;
+    } catch (err) {
+      fail += 1;
+      console.error(`Failed ${name}:`, err.message || err);
+    }
+  }
+
+  try {
+    console.log("Logging in as client.pat for portal shots…");
+    const portalToken = await loginViaUi(portalPage, "client.pat", "demo1234");
+    const portalWs = await api("/api/workspaces", portalToken);
+    const portalWsId = portalWs.active?.id || portalWs.workspaces?.[0]?.id || workspaceId;
+    if (portalWsId) {
+      const portalTasks = await api(`/api/workspaces/${portalWsId}/tasks`, portalToken).catch(() => ({}));
+      const list = Array.isArray(portalTasks) ? portalTasks : portalTasks.tasks || [];
+      portalTaskId = list[0]?.id || null;
+    }
+    await capturePortal("27-portal-tasks", "/portal/tasks");
+    if (portalTaskId) await capturePortal("28-portal-task-detail", `/portal/tasks/${portalTaskId}`);
+    else console.warn("Skip 28-portal-task-detail — no portal task id");
+    await capturePortal("29-portal-timesheets", "/portal/timesheets");
+    await capturePortal("30-portal-billing", "/portal/billing");
+    await capturePortal("31-portal-notifications", "/portal/notifications");
+  } catch (err) {
+    fail += 1;
+    console.error("Portal session failed:", err.message || err);
+  }
+
+  await portalContext.close();
   await browser.close();
 
   const shots = [
@@ -266,15 +317,21 @@ async function main() {
     ["20-files.png", "Files"],
     ["21-timesheets.png", "Timesheets"],
     ["22-timesheet-day-panel.png", "Timesheet day panel (billing review)"],
-    ["23-billing.png", "Billing (in development)"],
+    ["23-billing.png", "Billing (unbilled hours & invoices)"],
     ["24-security.png", "Security"],
     ["25-settings.png", "Settings"],
+    ["26-billing-clients.png", "Billing clients & portal access"],
+    ["27-portal-tasks.png", "Client portal — tasks"],
+    ["28-portal-task-detail.png", "Client portal — task detail"],
+    ["29-portal-timesheets.png", "Client portal — timesheets"],
+    ["30-portal-billing.png", "Client portal — bills & payments"],
+    ["31-portal-notifications.png", "Client portal — notifications"],
   ];
 
   const lines = [
     "# Screenshots",
     "",
-    "Captured from the running app (Playwright) with demo data (`demo` / `demo1234`).",
+    "Captured from the running app (Playwright). Staff screens use `demo` / `demo1234`. Portal screens use `client.pat` / `demo1234`.",
     "",
     "```bash",
     "npm run start:backend",
@@ -291,7 +348,7 @@ async function main() {
   fs.writeFileSync(path.join(outDir, "README.md"), lines.join("\n"), "utf8");
 
   console.log(`\nScreenshots folder: ${outDir}`);
-  console.log(`OK ${ok}/25` + (fail ? `  failed ${fail}` : ""));
+  console.log(`OK ${ok}/${shots.length}` + (fail ? `  failed ${fail}` : ""));
   if (fail) process.exitCode = 1;
 }
 

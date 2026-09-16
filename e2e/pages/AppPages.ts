@@ -42,4 +42,9 @@ export class AppShell {
     await this.page.goto("/settings");
     await this.page.waitForSelector(".page-header", { timeout: 15_000 });
   }
+
+  async gotoBilling() {
+    await this.page.goto("/billing");
+    await this.page.waitForSelector(".page-header, .billing-page", { timeout: 15_000 });
+  }
 }

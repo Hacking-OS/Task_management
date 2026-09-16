@@ -11,6 +11,8 @@ import { RequirePermission } from "../shared/PermissionGate";
 import { WorkspaceRouteGuard } from "../shared/WorkspaceRouteGuard";
 import { AuthEntryRedirect } from "../shared/AuthEntryRedirect";
 import { AppLayout } from "../layouts/AppLayout";
+import { ClientPortalLayout } from "../layouts/ClientPortalLayout";
+import { ClientExperienceGuard } from "../shared/ClientExperienceGuard";
 import { LoginPage } from "../pages/LoginPage";
 import { DashboardPage } from "../pages/dashboard/DashboardPage";
 import { WorkspacesPage } from "../pages/workspaces/WorkspacesPage";
@@ -73,7 +75,18 @@ function ProtectedAppRoutes() {
               <StatusProvider>
                 <Routes>
                   <Route path="onboarding" element={<WorkspaceOnboardingPage />} />
-                  <Route element={<AppLayout />}>
+                  <Route element={<ClientExperienceGuard><ClientPortalLayout /></ClientExperienceGuard>}>
+                    <Route path="portal" element={<Navigate to="/portal/tasks" replace />} />
+                    <Route path="portal/tasks" element={<RequirePermission permission="task.view"><TasksPage /></RequirePermission>} />
+                    <Route path="portal/tasks/create" element={<RequirePermission permission="task.create"><TaskCreatePage /></RequirePermission>} />
+                    <Route path="portal/tasks/:taskId" element={<RequirePermission permission="task.view"><TaskDetailPage /></RequirePermission>} />
+                    <Route path="portal/tasks/:taskId/edit" element={<RequirePermission permission="task.edit"><TaskEditPage /></RequirePermission>} />
+                    <Route path="portal/timesheets" element={<RequirePermission permission="timesheet.view"><TimesheetsPage /></RequirePermission>} />
+                    <Route path="portal/billing" element={<RequirePermission permission="billing.view"><BillingPage variant="portal" /></RequirePermission>} />
+                    <Route path="portal/notifications" element={<RequirePermission permission="notification.view"><NotificationsPage /></RequirePermission>} />
+                    <Route path="portal/settings" element={<SettingsPage />} />
+                  </Route>
+                  <Route element={<ClientExperienceGuard><AppLayout /></ClientExperienceGuard>}>
                     <Route index element={<Navigate to="/dashboard" replace />} />
                     <Route path="dashboard" element={<RequirePermission permission="workspace.view" allowWithoutWorkspace><DashboardPage /></RequirePermission>} />
                     <Route path="workspaces" element={<WorkspacesPage />} />
@@ -96,7 +109,7 @@ function ProtectedAppRoutes() {
                     <Route path="activity" element={<RequirePermission permission="activity.view"><ActivityPage /></RequirePermission>} />
                     <Route path="files" element={<RequirePermission permission="file.view"><FilesPage /></RequirePermission>} />
                     <Route path="timesheets" element={<RequirePermission permission="timesheet.view"><TimesheetsPage /></RequirePermission>} />
-                    <Route path="billing" element={<BillingPage />} />
+                    <Route path="billing" element={<RequirePermission permission="billing.view"><BillingPage /></RequirePermission>} />
                     <Route path="settings" element={<SettingsPage />} />
                     <Route path="security" element={<SecurityCenterPage />} />
                   </Route>

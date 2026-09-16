@@ -9,6 +9,7 @@ import {
   requirePermFromParam,
   requirePermFromQuery,
   requireWorkspaceOwner,
+  requireWorkspaceOwnerOrAdmin,
   requireWorkspacePerm,
 } from "../../../src/middleware/workspaceAuth.js";
 import { ForbiddenError, PermissionDeniedError } from "../../../src/services/authorization.js";
@@ -303,6 +304,35 @@ describe("middleware/workspaceAuth", () => {
       expect(res.status).toHaveBeenCalledWith(403);
       expect(res.json).toHaveBeenCalledWith(
         expect.objectContaining({ error: "Only the workspace owner can manage permissions" }),
+      );
+    });
+  });
+
+  describe("requireWorkspaceOwnerOrAdmin", () => {
+    it("allows workspace owner and admin", () => {
+      const { id, owner } = createWorkspaceFixture("ws_oa_ok");
+      const admin = addWorkspaceMember(id, "admin");
+      const middleware = requireWorkspaceOwnerOrAdmin();
+
+      const ownerCall = mockReqRes({ userId: owner.id, params: { workspaceId: id } });
+      middleware(ownerCall.req, ownerCall.res, ownerCall.next);
+      expect(ownerCall.next).toHaveBeenCalled();
+
+      const adminCall = mockReqRes({ userId: admin.id, params: { workspaceId: id } });
+      middleware(adminCall.req, adminCall.res, adminCall.next);
+      expect(adminCall.next).toHaveBeenCalled();
+    });
+
+    it("denies other roles even with billing.manage", () => {
+      const { id } = createWorkspaceFixture("ws_oa_deny");
+      const lead = addWorkspaceMember(id, "tech-lead");
+      setRoleEffect(id, "tech-lead", "billing.manage", "allow");
+      const middleware = requireWorkspaceOwnerOrAdmin();
+      const { req, res, next } = mockReqRes({ userId: lead.id, params: { workspaceId: id } });
+      middleware(req, res, next);
+      expect(res.status).toHaveBeenCalledWith(403);
+      expect(res.json).toHaveBeenCalledWith(
+        expect.objectContaining({ error: "Only workspace owners and admins can manage clients" }),
       );
     });
   });

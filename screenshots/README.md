@@ -1,6 +1,6 @@
 # Screenshots
 
-Captured from the running app (Playwright) with demo data (`demo` / `demo1234`).
+Captured from the running app (Playwright). Staff screens use `demo` / `demo1234`. Portal screens use `client.pat` / `demo1234`.
 
 ```bash
 npm run start:backend
@@ -33,6 +33,12 @@ npm run capture:screenshots
 | `20-files.png` | Files |
 | `21-timesheets.png` | Timesheets |
 | `22-timesheet-day-panel.png` | Timesheet day panel (billing review) |
-| `23-billing.png` | Billing (in development) |
+| `23-billing.png` | Billing (unbilled hours & invoices) |
 | `24-security.png` | Security |
 | `25-settings.png` | Settings |
+| `26-billing-clients.png` | Billing clients & portal access |
+| `27-portal-tasks.png` | Client portal — tasks |
+| `28-portal-task-detail.png` | Client portal — task detail |
+| `29-portal-timesheets.png` | Client portal — timesheets |
+| `30-portal-billing.png` | Client portal — bills & payments |
+| `31-portal-notifications.png` | Client portal — notifications |

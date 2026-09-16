@@ -193,6 +193,115 @@ export function validateTimesheetForm(values: TimesheetFormValues): FormErrors<"
   return errors;
 }
 
+export function validateHourlyRateInput(value: string): string | null {
+  const raw = value.trim();
+  if (!raw) return "Hourly rate is required";
+  if (!/^\d+(\.\d{1,2})?$/.test(raw)) return "Enter a valid rate with up to 2 decimal places";
+  const rate = Number(raw);
+  if (!Number.isFinite(rate) || rate <= 0) return "Hourly rate must be greater than 0";
+  if (rate > 10000) return "Hourly rate cannot exceed 10000";
+  return null;
+}
+
+export function validateDiscountInput(value: string, subtotal?: number): string | null {
+  const raw = value.trim();
+  if (!raw) return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(raw)) return "Enter a valid discount with up to 2 decimal places";
+  const amount = Number(raw);
+  if (!Number.isFinite(amount) || amount < 0) return "Discount cannot be negative";
+  if (amount > 1_000_000_000) return "Discount is too large";
+  if (subtotal !== undefined && amount > subtotal) return "Discount cannot exceed subtotal";
+  return null;
+}
+
+export function validateOptionalEmailInput(email: string): string | null {
+  if (!email.trim()) return null;
+  return validateEmail(email);
+}
+
+const PAYMENT_PROOF_MAX_BYTES = 10 * 1024 * 1024;
+const PAYMENT_PROOF_EXTS = new Set(["pdf", "jpg", "jpeg", "png", "webp", "gif"]);
+
+export function validatePaymentProofFile(file: File | null, required = false): string | null {
+  if (!file) return required ? "Attach a proof of payment" : null;
+  if (file.size <= 0) return "Payment proof file cannot be empty";
+  if (file.size > PAYMENT_PROOF_MAX_BYTES) return "Payment proof must be at most 10 MB";
+  const ext = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".") + 1).toLowerCase() : "";
+  const mime = file.type.toLowerCase();
+  const mimeOk = mime === "application/pdf" || mime.startsWith("image/");
+  if (!mimeOk && !PAYMENT_PROOF_EXTS.has(ext)) return "Payment proof must be a PDF or image file";
+  return null;
+}
+
+export type InvoiceFormValues = {
+  clientId: string;
+  selectedCount: number;
+  hourlyRate: string;
+  discount: string;
+  dueAt: string;
+  notes: string;
+  subtotal: number;
+};
+
+export function validateInvoiceForm(
+  values: InvoiceFormValues
+): FormErrors<"client" | "entries" | "hourlyRate" | "discount" | "dueAt" | "notes"> {
+  const errors: FormErrors<"client" | "entries" | "hourlyRate" | "discount" | "dueAt" | "notes"> = {};
+  const clientErr = validateRequiredSelection(values.clientId, "Client");
+  const rateErr = validateHourlyRateInput(values.hourlyRate);
+  const discountErr = validateDiscountInput(values.discount, values.subtotal);
+  const dueErr = validateDueDate(values.dueAt);
+  const notesErr = values.notes.length > 500 ? "Notes must be at most 500 characters" : null;
+  if (clientErr) errors.client = clientErr;
+  if (values.selectedCount <= 0) errors.entries = "Select accepted hours to invoice";
+  if (rateErr) errors.hourlyRate = rateErr;
+  if (discountErr) errors.discount = discountErr;
+  if (dueErr) errors.dueAt = dueErr;
+  if (notesErr) errors.notes = notesErr;
+  return errors;
+}
+
+export type ClientFormValues = {
+  name: string;
+  email: string;
+  company: string;
+  hourlyRate: string;
+  notes: string;
+};
+
+export function validateClientForm(
+  values: ClientFormValues
+): FormErrors<"name" | "email" | "company" | "hourlyRate" | "notes"> {
+  const errors: FormErrors<"name" | "email" | "company" | "hourlyRate" | "notes"> = {};
+  const nameErr = validateTitle(values.name, "Client name");
+  const emailErr = validateOptionalEmailInput(values.email);
+  const companyErr = values.company.length > 200 ? "Company must be at most 200 characters" : null;
+  const notesErr = values.notes.length > 2000 ? "Notes must be at most 2,000 characters" : null;
+  const rateRaw = values.hourlyRate.trim();
+  let rateErr: string | null = null;
+  if (rateRaw && rateRaw !== "0") rateErr = validateHourlyRateInput(rateRaw);
+  if (nameErr) errors.name = nameErr;
+  if (emailErr) errors.email = emailErr;
+  if (companyErr) errors.company = companyErr;
+  if (rateErr) errors.hourlyRate = rateErr;
+  if (notesErr) errors.notes = notesErr;
+  return errors;
+}
+
+export type PaymentFormValues = {
+  note: string;
+  file: File | null;
+};
+
+export function validatePaymentForm(values: PaymentFormValues): FormErrors<"note" | "proof"> {
+  const errors: FormErrors<"note" | "proof"> = {};
+  const noteErr = values.note.length > 2000 ? "Payment note must be at most 2,000 characters" : null;
+  const proofErr = validatePaymentProofFile(values.file);
+  if (noteErr) errors.note = noteErr;
+  if (proofErr) errors.proof = proofErr;
+  return errors;
+}
+
 export type WorkspaceFormValues = {
   name: string;
   description: string;
