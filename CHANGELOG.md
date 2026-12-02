@@ -8,6 +8,36 @@ For a full map of database entities, relationships, and structural changes, see 
 
 ---
 
+## [Unreleased]
+
+---
+
+## [2.4.11] — 2026-12-02
+
+### Added
+
+- **Billing payments & refunds** — quick pay (full / 50% / custom), manager-only refunds on invoices, payment ledger shows Payment vs Refund; role guide for clients vs managers vs team
+- **Billing invoice creator** — management tab with 3-step wizard (hours → client/rate/discount → review); fixed or percent discount; optional payment on create; `billing.manage` may create invoices
+- **Timesheet day panel** — billing review via status badge dialog (accept/reject/reset or switch approved ↔ rejected); **Delete** only on pending, non-invoiced entries; bulk day review in dialog
+- **Timesheets** — reviewers with `timesheet.review` (without `timesheet.view_all`) see all workspace entries for billing review; bulk accept/reject targets pending rows only; activity resolves timesheet entity workspace
+- **Migration fix** — seed permission catalog rows before granting new role permissions (fixes foreign key error for billing/reimbursement permissions)
+- **Session restore on refresh** — single in-flight `/auth/refresh` on page load so rotating refresh tokens are not invalidated by duplicate bootstrap requests (e.g. React Strict Mode)
+- **Billing finance** — payment ledger with partial payments, reconciliation report, and employee reimbursements (`billing.reconcile`, `reimbursement.view`, `reimbursement.submit`, `reimbursement.manage`)
+- **Messaging module** — team channels (auto per team), group chats, and direct messages with real-time delivery (Socket.IO), voice notes, and WebRTC signaling for voice/video calls and screen sharing (`message.view`, `message.send`, `message.call`, `message.create_group`)
+- **Billing notifications** — invoice created, status changes, and payments notify portal contacts and members with `billing.view` / `billing.manage`; timesheet review notifies loggers when hours are accepted or rejected
+- **Billing activity types** — activity logs use `invoice`, `client`, and `timesheet` entity types (replacing mixed `workspace` / task anchors)
+- **`GET /api/subtasks/:id/activity`** — subtask audit timeline API
+- **Notification deep links** — assignments, subtasks, and billing events open the correct task/issue/subtask/billing screen (including portal paths)
+
+### Changed
+
+- **Assignment notifications** — multi-assignee updates go through `setAssigneeIds` only (no duplicate alerts on create or patch)
+- **Activity page** — filters for invoices, clients, and timesheets
+- **Billing page** — optional recent billing activity strip; `?invoice=` query opens invoice detail
+- **Version** — application packages and `/api/version` report **2.4.11**
+
+---
+
 ## [2.3.0] — 2026-09-17
 
 Minor release: **client portal**, payment proof on invoices, owner/admin-only client management, and billing page session persistence.

@@ -76,6 +76,15 @@ export class ActivityLogger {
     if (entityType === "comment") {
       return (db.prepare("SELECT workspace_id FROM comments WHERE id = ?").get(entityId) as { workspace_id: string } | undefined)?.workspace_id;
     }
+    if (entityType === "invoice") {
+      return (db.prepare("SELECT workspace_id FROM invoices WHERE id = ?").get(entityId) as { workspace_id: string } | undefined)?.workspace_id;
+    }
+    if (entityType === "client") {
+      return (db.prepare("SELECT workspace_id FROM workspace_clients WHERE id = ?").get(entityId) as { workspace_id: string } | undefined)?.workspace_id;
+    }
+    if (entityType === "timesheet") {
+      return (db.prepare("SELECT workspace_id FROM time_entries WHERE id = ?").get(entityId) as { workspace_id: string } | undefined)?.workspace_id;
+    }
     return undefined;
   }
 }

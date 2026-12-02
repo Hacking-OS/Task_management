@@ -1,6 +1,7 @@
 import { db } from "../db.js";
 import type { BillingReviewStatus, TimeEntry } from "../types.js";
-import { ActivityLogger } from "./activityLogger.js";
+import { logBillingActivity } from "./billingEvents.js";
+import { notify } from "./notifications.js";
 import { requirePermission } from "./authorization.js";
 import { appendClientTimesheetScope, isClientPortalUser } from "./clientPortal.js";
 import { ConflictError } from "./authorizationService.js";
@@ -85,7 +86,8 @@ export function listTimeEntries(
     params.push(filters.user_id);
   } else {
     const canViewAll = tryHasPermission(userId, workspaceId, "timesheet.view_all");
-    if (!canViewAll) {
+    const canReview = tryHasPermission(userId, workspaceId, "timesheet.review");
+    if (!canViewAll && !canReview) {
       sql += " AND te.user_id = ?";
       params.push(userId);
     }
@@ -142,10 +144,10 @@ export function createTimeEntry(
   `).run(id, userId, workspaceId, entityType, entityId, workDate, hours, description);
 
   const entry = getEntryRow(id) as TimeEntry;
-  ActivityLogger.log({
+  logBillingActivity({
     userId,
     workspaceId,
-    entityType: "task",
+    entityType: "timesheet",
     entityId: entry.id,
     action: "timesheet_logged",
     description: `Logged ${hours}h on ${entityType}`,
@@ -197,7 +199,10 @@ export function getTimeSummary(userId: string, workspaceId: string, filters?: { 
   let sql = "SELECT COALESCE(SUM(hours), 0) as totalHours, COUNT(*) as entryCount FROM time_entries te WHERE te.workspace_id = ?";
   if (isClientPortalUser(userId, workspaceId)) {
     sql = appendClientTimesheetScope(sql, params, userId, workspaceId);
-  } else if (!tryHasPermission(userId, workspaceId, "timesheet.view_all")) {
+  } else if (
+    !tryHasPermission(userId, workspaceId, "timesheet.view_all") &&
+    !tryHasPermission(userId, workspaceId, "timesheet.review")
+  ) {
     sql += " AND te.user_id = ?";
     params.push(userId);
   }
@@ -241,15 +246,38 @@ export function reviewTimeEntries(
   });
 
   const entries = tx();
-  ActivityLogger.log({
+  const anchorId = entries[0]?.id ?? workspaceId;
+  logBillingActivity({
     userId,
     workspaceId,
-    entityType: "task",
-    entityId: entries[0]?.id ?? null,
+    entityType: "timesheet",
+    entityId: anchorId,
     action: "timesheet_reviewed",
     description: `Marked ${entries.length} time ${entries.length === 1 ? "entry" : "entries"} as ${nextStatus} for billing`,
     metadata: { status: nextStatus, count: entries.length, entry_ids: ids },
   });
+  if (nextStatus === "accepted" || nextStatus === "rejected") {
+    const perUser = new Map<string, number>();
+    for (const entry of entries) {
+      perUser.set(entry.user_id, (perUser.get(entry.user_id) ?? 0) + 1);
+    }
+    for (const [entryUserId, count] of perUser) {
+      if (entryUserId === userId) continue;
+      notify({
+        userId: entryUserId,
+        type: nextStatus === "accepted" ? "success" : "warning",
+        title: nextStatus === "accepted" ? "Hours accepted" : "Hours rejected",
+        message:
+          nextStatus === "accepted"
+            ? `${count} logged ${count === 1 ? "entry was" : "entries were"} accepted for billing.`
+            : `One or more of your logged hours were rejected for billing.`,
+        workspaceId,
+        entityType: "workspace",
+        entityId: workspaceId,
+        metadata: { action: "view_timesheets", entry_ids: ids, status: nextStatus },
+      });
+    }
+  }
   return entries;
 }
 

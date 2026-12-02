@@ -31,6 +31,16 @@ export function ActivityTimeline({ entityType, entityId, workspaceId, title = "A
         } else if (entityType === "issue" && entityId) {
           const { logs } = await api.getIssueActivity(token, entityId);
           setLogs(logs);
+        } else if (entityType === "subtask" && entityId) {
+          const { logs } = await api.getSubtaskActivity(token, entityId);
+          setLogs(logs);
+        } else if (workspaceId && entityType && entityType !== "workspace") {
+          const { logs } = await api.getActivityLogs(token, {
+            workspace_id: workspaceId,
+            entity_type: entityType,
+            entity_id: entityId,
+          });
+          setLogs(logs);
         } else if (workspaceId) {
           const { logs } = await api.getWorkspaceActivity(token, workspaceId);
           setLogs(logs);

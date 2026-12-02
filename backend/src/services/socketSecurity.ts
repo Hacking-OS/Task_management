@@ -3,6 +3,8 @@ import { db } from "../db.js";
 import { isWorkspaceMember, isWorkspaceOwner } from "./authorization.js";
 import { getMemberSecurityVersion } from "./securityVersion.js";
 import { validateSession } from "./sessions.js";
+import { assertConversationAccess } from "./chatService.js";
+import { resolvePermission } from "./permissionResolver.js";
 import { isTeamLead } from "./teams.js";
 import { logSecurityEvent } from "./securityEvents.js";
 
@@ -16,6 +18,7 @@ export function initSocketAuthData(socket: Socket, userId: string, sessionId?: s
   if (sessionId) socket.data.sessionId = sessionId;
   socket.data.subscribedWorkspaces = new Set<string>();
   socket.data.subscribedTeams = new Set<string>();
+  socket.data.subscribedChats = new Set<string>();
 }
 
 function socketUserId(socket: Socket): string {
@@ -38,6 +41,13 @@ function subscribedTeams(socket: Socket): Set<string> {
     socket.data.subscribedTeams = new Set<string>();
   }
   return socket.data.subscribedTeams as Set<string>;
+}
+
+function subscribedChats(socket: Socket): Set<string> {
+  if (!(socket.data.subscribedChats instanceof Set)) {
+    socket.data.subscribedChats = new Set<string>();
+  }
+  return socket.data.subscribedChats as Set<string>;
 }
 
 function rateLimitSubscribe(socket: Socket): boolean {
@@ -202,10 +212,49 @@ export function trackTeamUnsubscribe(socket: Socket, teamId: string): void {
   subscribedTeams(socket).delete(teamId);
 }
 
+export function authorizeChatSubscribe(socket: Socket, conversationId: unknown): SubscribeResult {
+  if (!validateSocketSession(socket)) {
+    return { ok: false, reason: "Session invalid" };
+  }
+  if (!rateLimitSubscribe(socket)) {
+    return { ok: false, reason: "Rate limit exceeded" };
+  }
+  if (typeof conversationId !== "string" || !conversationId.trim()) {
+    return { ok: false, reason: "Invalid conversation id" };
+  }
+  const userId = socketUserId(socket);
+  try {
+    const conv = assertConversationAccess(userId, conversationId);
+    return { ok: true, securityVersion: getMemberSecurityVersion(conv.workspace_id, userId) };
+  } catch (error) {
+    logSocketDenial(socket, "SOCKET_CHAT_DENIED", (error as Error).message, { riskLevel: "MEDIUM" });
+    return { ok: false, reason: "Conversation access denied" };
+  }
+}
+
+export function authorizeCallAction(socket: Socket, conversationId: string): SubscribeResult {
+  try {
+    const conv = assertConversationAccess(socketUserId(socket), conversationId);
+    const allowed = resolvePermission(socketUserId(socket), conv.workspace_id, "message.call").allowed;
+    if (!allowed) return { ok: false, reason: "Call permission denied" };
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, reason: (error as Error).message };
+  }
+}
+
+export function trackChatSubscribe(socket: Socket, conversationId: string): void {
+  subscribedChats(socket).add(conversationId);
+}
+
+export function trackChatUnsubscribe(socket: Socket, conversationId: string): void {
+  subscribedChats(socket).delete(conversationId);
+}
+
 export function leaveAllAuthorizedRooms(
   socket: Socket,
   leaveRoom: (room: string) => void,
-  rooms: { workspace: (id: string) => string; team: (id: string) => string }
+  rooms: { workspace: (id: string) => string; team: (id: string) => string; chat: (id: string) => string }
 ): void {
   for (const workspaceId of subscribedWorkspaces(socket)) {
     leaveRoom(rooms.workspace(workspaceId));
@@ -216,6 +265,11 @@ export function leaveAllAuthorizedRooms(
     leaveRoom(rooms.team(teamId));
   }
   subscribedTeams(socket).clear();
+
+  for (const conversationId of subscribedChats(socket)) {
+    leaveRoom(rooms.chat(conversationId));
+  }
+  subscribedChats(socket).clear();
 }
 
 export function leaveWorkspaceRoom(
@@ -231,7 +285,7 @@ export function leaveWorkspaceRoom(
 export function revalidateSocketSubscriptions(
   socket: Socket,
   leaveRoom: (room: string) => void,
-  rooms: { workspace: (id: string) => string; team: (id: string) => string }
+  rooms: { workspace: (id: string) => string; team: (id: string) => string; chat?: (id: string) => string }
 ): void {
   if (!validateSocketSession(socket)) return;
 
@@ -255,6 +309,16 @@ export function revalidateSocketSubscriptions(
     if (!result.ok) {
       leaveRoom(rooms.team(teamId));
       subscribedTeams(socket).delete(teamId);
+    }
+  }
+
+  if (rooms.chat) {
+    for (const conversationId of [...subscribedChats(socket)]) {
+      const result = authorizeChatSubscribe(socket, conversationId);
+      if (!result.ok) {
+        leaveRoom(rooms.chat(conversationId));
+        subscribedChats(socket).delete(conversationId);
+      }
     }
   }
 }

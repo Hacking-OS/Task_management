@@ -1,24 +1,30 @@
 import fs from "fs";
-import path from "path";
 import { db } from "../db.js";
 import type { BillingClient, Invoice, InvoiceStatus, PaymentProofMeta, TimeEntry } from "../types.js";
-import { ActivityLogger } from "./activityLogger.js";
+import { logBillingActivity, notifyBillingAudience } from "./billingEvents.js";
+import * as billingPayments from "./billingPayments.js";
 import { requirePermission } from "./authorization.js";
 import { ConflictError } from "./authorizationService.js";
 import { getClient } from "./clients.js";
 import { assertClientOwnsInvoice, isClientPortalUser, linkedClientSql } from "./clientPortal.js";
-import { getWorkspaceStorageDir } from "./workspacePaths.js";
 import {
   validateDescription,
   validateHourlyRate,
   validateIdList,
   validateInvoiceStatus,
   validateMoney,
-  validatePaymentNote,
-  validatePaymentProofUpload,
   validateWorkDate,
 } from "../validation/common.js";
 import { assertValid } from "../validation/errors.js";
+
+function requireBillingCreateOrManage(userId: string, workspaceId: string): void {
+  try {
+    requirePermission(userId, workspaceId, "billing.create");
+    return;
+  } catch {
+    requirePermission(userId, workspaceId, "billing.manage");
+  }
+}
 
 export interface UnbilledEntry extends TimeEntry {
   username: string;
@@ -45,6 +51,8 @@ export interface InvoiceDetail extends InvoiceSummary {
   client: BillingClient;
   lines: InvoiceLine[];
   payment_proof: PaymentProofMeta | null;
+  balance_due: number;
+  payments: billingPayments.InvoicePaymentRow[];
 }
 
 function money(value: number): number {
@@ -95,14 +103,6 @@ function paymentProofMeta(invoice: Invoice): PaymentProofMeta | null {
     mime_type: invoice.payment_proof_mime ?? "",
     size: invoice.payment_proof_size ?? 0,
   };
-}
-
-function sanitizeProofFilename(name: string): string {
-  return path.basename(name).replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 200) || "proof";
-}
-
-function removeStoredProof(filePath: string | null | undefined): void {
-  if (filePath && fs.existsSync(filePath)) fs.unlinkSync(filePath);
 }
 
 export function listUnbilledEntries(
@@ -184,7 +184,18 @@ export function getInvoice(userId: string, workspaceId: string, invoiceId: strin
     ORDER BY te.work_date ASC, te.created_at ASC
   `).all(invoiceId) as InvoiceLine[];
 
-  return { ...mapSummary(invoice), client, lines, payment_proof: paymentProofMeta(invoice) };
+  const amountPaid = money(invoice.amount_paid ?? billingPayments.sumInvoicePayments(invoiceId));
+  const balanceDue = money(Math.max(0, invoice.amount - amountPaid));
+  const payments = billingPayments.listInvoicePayments(userId, workspaceId, invoiceId);
+  return {
+    ...mapSummary(invoice),
+    amount_paid: amountPaid,
+    client,
+    lines,
+    payment_proof: paymentProofMeta(invoice),
+    balance_due: balanceDue,
+    payments,
+  };
 }
 
 export function createInvoice(
@@ -199,7 +210,7 @@ export function createInvoice(
     notes?: string;
   }
 ): InvoiceDetail {
-  requirePermission(userId, workspaceId, "billing.create");
+  requireBillingCreateOrManage(userId, workspaceId);
   assertValid(typeof data.client_id === "string" && data.client_id.trim() !== "", "Client is required");
   const entryIds = validateIdList(data.entry_ids, "Entries");
   const client = getClient(userId, workspaceId, data.client_id.trim());
@@ -274,14 +285,26 @@ export function createInvoice(
   });
 
   const invoiceId = tx();
-  ActivityLogger.log({
+  const created = getInvoiceRow(workspaceId, invoiceId)!;
+  logBillingActivity({
     userId,
     workspaceId,
-    entityType: "workspace",
+    entityType: "invoice",
     entityId: invoiceId,
     action: "invoice_created",
-    description: `Created invoice from ${entryIds.length} accepted timesheet ${entryIds.length === 1 ? "entry" : "entries"}`,
-    metadata: { invoice_id: invoiceId, client_id: client.id, entry_count: entryIds.length },
+    description: `Created invoice ${created.number} from ${entryIds.length} accepted timesheet ${entryIds.length === 1 ? "entry" : "entries"}`,
+    metadata: { invoice_id: invoiceId, client_id: client.id, entry_count: entryIds.length, number: created.number },
+  });
+  notifyBillingAudience({
+    actorUserId: userId,
+    workspaceId,
+    clientId: client.id,
+    type: "info",
+    title: "New invoice",
+    message: `Invoice ${created.number} for ${client.name} (${money(created.amount)}) is ready.`,
+    entityType: "workspace",
+    entityId: workspaceId,
+    metadata: { invoice_id: invoiceId, client_id: client.id, action: "view_invoice" },
   });
   return getInvoice(userId, workspaceId, invoiceId);
 }
@@ -300,11 +323,10 @@ export function updateInvoiceStatus(
   if (existing.status === "void") throw new Error("Voided invoices cannot be updated");
 
   if (next === "paid") {
-    db.prepare(`
-      UPDATE invoices SET status = 'paid', paid_at = datetime('now'), updated_at = datetime('now') WHERE id = ?
-    `).run(invoiceId);
+    billingPayments.ensureFullPaymentForMarkedPaid(invoiceId, userId);
   } else if (next === "void") {
     const voidTx = db.transaction(() => {
+      billingPayments.clearInvoicePayments(invoiceId);
       db.prepare("DELETE FROM invoice_time_entries WHERE invoice_id = ?").run(invoiceId);
       db.prepare(`
         UPDATE invoices SET status = 'void', updated_at = datetime('now') WHERE id = ?
@@ -315,22 +337,39 @@ export function updateInvoiceStatus(
     if (existing.status !== "draft" && existing.status !== "paid") {
       throw new Error("Invoice cannot be marked sent from the current status");
     }
+    billingPayments.clearInvoicePayments(invoiceId);
     db.prepare(`
-      UPDATE invoices SET status = 'sent', paid_at = NULL, updated_at = datetime('now') WHERE id = ?
+      UPDATE invoices SET status = 'sent', paid_at = NULL, amount_paid = 0, updated_at = datetime('now') WHERE id = ?
     `).run(invoiceId);
   } else {
     throw new Error("Invoice status can only be changed to sent, paid, or void");
   }
 
-  ActivityLogger.log({
+  logBillingActivity({
     userId,
     workspaceId,
-    entityType: "workspace",
+    entityType: "invoice",
     entityId: invoiceId,
     action: "invoice_status_changed",
     description: `Invoice ${existing.number} marked ${next}`,
     metadata: { invoice_id: invoiceId, from: existing.status, to: next },
   });
+  if (next === "sent" || next === "void") {
+    notifyBillingAudience({
+      actorUserId: userId,
+      workspaceId,
+      clientId: existing.client_id,
+      type: next === "void" ? "warning" : "info",
+      title: next === "void" ? "Invoice voided" : "Invoice sent",
+      message:
+        next === "void"
+          ? `Invoice ${existing.number} was voided; hours are unbilled again.`
+          : `Invoice ${existing.number} was marked sent.`,
+      entityType: "workspace",
+      entityId: workspaceId,
+      metadata: { invoice_id: invoiceId, client_id: existing.client_id, action: "view_invoice" },
+    });
+  }
   return getInvoice(userId, workspaceId, invoiceId);
 }
 
@@ -339,75 +378,91 @@ export function recordInvoicePayment(
   workspaceId: string,
   invoiceId: string,
   data: {
+    amount?: number;
+    method?: string;
+    reference?: string;
     note?: string;
+    paid_at?: string;
     file?: { filename: string; mimeType: string; content: Buffer };
   }
 ): InvoiceDetail {
-  try {
-    requirePermission(userId, workspaceId, "billing.manage");
-  } catch {
-    requirePermission(userId, workspaceId, "billing.pay");
-  }
   const existing = getInvoiceRow(workspaceId, invoiceId);
   if (!existing) throw new Error("Invoice not found");
-  if (isClientPortalUser(userId, workspaceId)) {
-    assertClientOwnsInvoice(userId, workspaceId, existing.client_id);
-  }
-  if (existing.status === "void") throw new Error("Voided invoices cannot be updated");
 
-  const paymentNote = validatePaymentNote(data.note);
-  let proofFilename = existing.payment_proof_filename;
-  let proofMime = existing.payment_proof_mime;
-  let proofSize = existing.payment_proof_size;
-  let proofPath = existing.payment_proof_path;
+  billingPayments.recordInvoicePaymentEntry(userId, workspaceId, invoiceId, data);
 
-  if (data.file) {
-    const checked = validatePaymentProofUpload({
-      filename: data.file.filename,
-      mimeType: data.file.mimeType,
-      size: data.file.content.length,
-    });
-    const dir = path.join(getWorkspaceStorageDir(workspaceId), "invoice-proofs", invoiceId);
-    fs.mkdirSync(dir, { recursive: true });
-    const stored = path.join(dir, `${crypto.randomUUID()}-${sanitizeProofFilename(checked.filename)}`);
-    fs.writeFileSync(stored, data.file.content);
-    removeStoredProof(proofPath);
-    proofFilename = checked.filename;
-    proofMime = checked.mimeType;
-    proofSize = data.file.content.length;
-    proofPath = stored;
-  }
-
-  db.prepare(`
-    UPDATE invoices
-    SET status = 'paid',
-        paid_at = COALESCE(paid_at, datetime('now')),
-        payment_note = ?,
-        payment_proof_filename = ?,
-        payment_proof_mime = ?,
-        payment_proof_size = ?,
-        payment_proof_path = ?,
-        updated_at = datetime('now')
-    WHERE id = ?
-  `).run(paymentNote, proofFilename, proofMime, proofSize, proofPath, invoiceId);
-
-  ActivityLogger.log({
+  const refreshed = getInvoiceRow(workspaceId, invoiceId)!;
+  const fullyPaid = refreshed.status === "paid";
+  logBillingActivity({
     userId,
     workspaceId,
-    entityType: "workspace",
+    entityType: "invoice",
     entityId: invoiceId,
-    action: existing.status === "paid" ? "invoice_payment_updated" : "invoice_status_changed",
-    description: existing.status === "paid"
-      ? `Payment proof updated on invoice ${existing.number}`
-      : `Invoice ${existing.number} marked paid`,
+    action: fullyPaid ? "invoice_paid" : "invoice_payment_recorded",
+    description: fullyPaid
+      ? `Invoice ${existing.number} fully paid`
+      : `Payment recorded on invoice ${existing.number}`,
     metadata: {
       invoice_id: invoiceId,
-      from: existing.status,
-      to: "paid",
-      has_proof: Boolean(proofFilename),
+      amount: data.amount,
+      has_proof: Boolean(data.file),
     },
   });
+  notifyBillingAudience({
+    actorUserId: userId,
+    workspaceId,
+    clientId: existing.client_id,
+    type: "success",
+    title: fullyPaid ? "Invoice paid" : "Payment recorded",
+    message: fullyPaid
+      ? `Invoice ${existing.number} is fully paid.`
+      : `Payment recorded on invoice ${existing.number}.`,
+    entityType: "workspace",
+    entityId: workspaceId,
+    metadata: { invoice_id: invoiceId, client_id: existing.client_id, action: "view_invoice" },
+  });
   return getInvoice(userId, workspaceId, invoiceId);
+}
+
+export function recordInvoiceRefund(
+  userId: string,
+  workspaceId: string,
+  invoiceId: string,
+  data: {
+    amount?: number;
+    method?: string;
+    reference?: string;
+    note?: string;
+    paid_at?: string;
+  }
+): InvoiceDetail {
+  const existing = getInvoiceRow(workspaceId, invoiceId);
+  if (!existing) throw new Error("Invoice not found");
+
+  const refund = billingPayments.recordInvoiceRefundEntry(userId, workspaceId, invoiceId, data);
+  const refreshed = getInvoiceRow(workspaceId, invoiceId)!;
+
+  logBillingActivity({
+    userId,
+    workspaceId,
+    entityType: "invoice",
+    entityId: invoiceId,
+    action: "invoice_refund_recorded",
+    description: `Refund of ${refund.amount} recorded on invoice ${existing.number}`,
+    metadata: { invoice_id: invoiceId, refund_id: refund.id, amount: refund.amount },
+  });
+  notifyBillingAudience({
+    actorUserId: userId,
+    workspaceId,
+    clientId: existing.client_id,
+    type: "warning",
+    title: "Invoice refund",
+    message: `A refund of ${refund.amount.toFixed(2)} was recorded on invoice ${existing.number}.`,
+    entityType: "workspace",
+    entityId: workspaceId,
+    metadata: { invoice_id: invoiceId, client_id: existing.client_id, action: "view_invoice" },
+  });
+  return getInvoice(userId, workspaceId, refreshed.id);
 }
 
 export function readInvoicePaymentProof(
@@ -439,6 +494,9 @@ export function getBillingSummary(userId: string, workspaceId: string): {
   invoiceCount: number;
   outstandingAmount: number;
   paidAmount: number;
+  paymentsRecorded: number;
+  partialInvoices: number;
+  reimbursementPending: number;
 } {
   requirePermission(userId, workspaceId, "billing.view");
   const portalUser = isClientPortalUser(userId, workspaceId);
@@ -465,11 +523,32 @@ export function getBillingSummary(userId: string, workspaceId: string): {
   const invoices = db.prepare(`
     SELECT
       COUNT(*) AS invoiceCount,
-      COALESCE(SUM(CASE WHEN status IN ('sent', 'draft') THEN amount ELSE 0 END), 0) AS outstandingAmount,
-      COALESCE(SUM(CASE WHEN status = 'paid' THEN amount ELSE 0 END), 0) AS paidAmount
+      COALESCE(SUM(CASE WHEN status IN ('sent', 'draft') THEN MAX(0, amount - amount_paid) ELSE 0 END), 0) AS outstandingAmount,
+      COALESCE(SUM(amount_paid), 0) AS paidAmount,
+      COALESCE(SUM(CASE WHEN amount_paid > 0 AND amount_paid + 0.009 < amount THEN 1 ELSE 0 END), 0) AS partialInvoices
     FROM invoices
     WHERE workspace_id = ? AND status != 'void'${scope.sql}
-  `).get(workspaceId, ...scope.params) as { invoiceCount: number; outstandingAmount: number; paidAmount: number };
+  `).get(workspaceId, ...scope.params) as {
+    invoiceCount: number;
+    outstandingAmount: number;
+    paidAmount: number;
+    partialInvoices: number;
+  };
+
+  const paymentsRecorded = db.prepare(`
+    SELECT COALESCE(SUM(p.amount), 0) AS total
+    FROM invoice_payments p
+    INNER JOIN invoices inv ON inv.id = p.invoice_id
+    WHERE p.workspace_id = ? AND inv.status != 'void'${scope.sql.replace("client_id", "inv.client_id")}
+  `).get(workspaceId, ...scope.params) as { total: number };
+
+  const reimbursementPending = portalUser
+    ? { total: 0 }
+    : db.prepare(`
+      SELECT COALESCE(SUM(amount), 0) AS total
+      FROM reimbursements
+      WHERE workspace_id = ? AND status IN ('submitted', 'approved')
+    `).get(workspaceId) as { total: number };
 
   return {
     unbilledHours: money(unbilled.hours),
@@ -478,5 +557,8 @@ export function getBillingSummary(userId: string, workspaceId: string): {
     invoiceCount: invoices.invoiceCount,
     outstandingAmount: money(invoices.outstandingAmount),
     paidAmount: money(invoices.paidAmount),
+    paymentsRecorded: money(paymentsRecorded.total),
+    partialInvoices: invoices.partialInvoices,
+    reimbursementPending: money(reimbursementPending.total),
   };
 }

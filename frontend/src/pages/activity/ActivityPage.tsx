@@ -19,6 +19,9 @@ export function ActivityPage() {
           <option value="task">Tasks</option>
           <option value="issue">Issues</option>
           <option value="subtask">Subtasks</option>
+          <option value="invoice">Invoices</option>
+          <option value="client">Clients</option>
+          <option value="timesheet">Timesheets</option>
           <option value="workspace">Workspace</option>
         </select>
       </div>

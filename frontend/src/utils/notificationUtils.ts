@@ -8,6 +8,9 @@ export interface NotificationMeta {
   workspace_name?: string;
   entity_type?: string;
   entity_id?: string;
+  invoice_id?: string;
+  entry_ids?: string[];
+  status?: string;
 }
 
 export function parseNotificationMetadata(notification: Notification): NotificationMeta {
@@ -29,15 +32,32 @@ export function isAssignmentNotification(notification: Notification): boolean {
   return notification.type === "assignment";
 }
 
-export function notificationEntityLink(notification: Notification): string | null {
-  const type = notification.entity_type as EntityType | null;
-  const id = notification.entity_id;
+export function notificationEntityLink(notification: Notification, portal = false): string | null {
+  const meta = parseNotificationMetadata(notification);
+  const root = portal ? "/portal" : "";
+
+  if (meta.action === "view_invoice" && typeof meta.invoice_id === "string") {
+    return `${root}/billing?invoice=${encodeURIComponent(meta.invoice_id)}`;
+  }
+  if (meta.action === "view_billing") return `${root}/billing`;
+  if (meta.action === "view_timesheets") return `${root}/timesheets`;
+  if (meta.action === "view_portal") return "/portal/billing";
+
+  const type = (meta.entity_type as EntityType | undefined) ?? (notification.entity_type as EntityType | null);
+  const id = (typeof meta.entity_id === "string" ? meta.entity_id : null) ?? notification.entity_id;
+
+  if (notification.type === "assignment" && type && id) {
+    if (type === "task") return `${root}/tasks/${id}`;
+    if (type === "issue") return `${root}/issues/${id}`;
+    if (type === "subtask") return `${root}/subtasks?subtask_id=${encodeURIComponent(id)}`;
+  }
+
   if (!type || !id) return null;
-  if (type === "task") return `/tasks/${id}`;
-  if (type === "issue") return `/issues/${id}`;
-  if (type === "subtask") return `/subtasks`;
-  if (type === "workspace") return `/workspaces/${id}`;
-  if (type === "file") return `/files`;
+  if (type === "task") return `${root}/tasks/${id}`;
+  if (type === "issue") return `${root}/issues/${id}`;
+  if (type === "subtask") return `${root}/subtasks?subtask_id=${encodeURIComponent(id)}`;
+  if (type === "workspace") return portal ? `${root}/billing` : `/workspaces/${id}`;
+  if (type === "file") return `${root}/files`;
   if (type === "comment") return null;
   return null;
 }

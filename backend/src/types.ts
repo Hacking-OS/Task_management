@@ -223,6 +223,7 @@ export interface Invoice {
   subtotal: number;
   discount_amount: number;
   amount: number;
+  amount_paid: number;
   notes: string;
   issued_at: string;
   due_at: string | null;

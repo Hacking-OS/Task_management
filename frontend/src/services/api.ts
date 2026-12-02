@@ -3,7 +3,8 @@ import type {
   Permission, Severity, SeverityStats, DashboardStats, Subtask, Task, User, Workspace, WorkspaceMember,
   WorkspaceRole, WorkspaceFile, FileCategory, TimeEntry, WorkspaceInvitation,
   WorkspaceTeam, TeamJoinRequest, TeamJoinStatusInfo, TeamAssignment, RolePermissionEffect,
-  BillingClient, BillingSummary, ClientContact, ClientPortalProfile, InvoiceDetail, InvoiceSummary, UnbilledTimeEntry, TimesheetReviewStatus,
+  BillingClient, BillingReconciliationReport, BillingSummary, ChatConversation, ChatMessage, ClientContact, ClientPortalProfile,
+  InvoiceDetail, InvoicePayment, InvoiceSummary, Reimbursement, UnbilledTimeEntry, TimesheetReviewStatus,
 } from "../models/types";
 
 const API = "/api";
@@ -67,8 +68,6 @@ import {
 const duplicateWindowMs = 100;
 const recentRequests = new Map<string, number>();
 
-let refreshPromise: Promise<string | null> | null = null;
-
 export interface AuthResponse {
   user: User;
   accessToken: string;
@@ -76,28 +75,31 @@ export interface AuthResponse {
   joined_workspace_ids?: string[];
 }
 
-async function refreshSessionSingleFlight(): Promise<string | null> {
-  if (refreshPromise) return refreshPromise;
+/** One in-flight refresh at a time — avoids refresh-token rotation races (e.g. React StrictMode double mount). */
+let sessionRefreshPromise: Promise<AuthResponse | null> | null = null;
 
-  refreshPromise = (async () => {
-    try {
-      const res = await fetch(`${API}/auth/refresh`, {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-      });
-      if (!res.ok) return null;
-      const data = (await res.json()) as AuthResponse;
-      notifyTokenRefreshed(data.accessToken);
-      return data.accessToken;
-    } catch {
-      return null;
-    } finally {
-      refreshPromise = null;
-    }
-  })();
+async function refreshAuthSessionSingleFlight(): Promise<AuthResponse | null> {
+  if (!sessionRefreshPromise) {
+    sessionRefreshPromise = (async () => {
+      try {
+        const res = await fetch(`${API}/auth/refresh`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as AuthResponse;
+      } catch {
+        return null;
+      }
+    })().finally(() => {
+      sessionRefreshPromise = null;
+    });
+  }
 
-  return refreshPromise;
+  const data = await sessionRefreshPromise;
+  if (data?.accessToken) notifyTokenRefreshed(data.accessToken);
+  return data;
 }
 
 function logPossibleDuplicate(method: string, path: string, token?: string): void {
@@ -131,9 +133,9 @@ async function requestInner<T>(
 
   if (res.status === 401 && !AUTH_REFRESH_PATHS.some((p) => path.startsWith(p))) {
     if (!retried) {
-      const newToken = await refreshSessionSingleFlight();
-      if (newToken) {
-        return requestInner<T>(path, options, newToken, true);
+      const refreshed = await refreshAuthSessionSingleFlight();
+      if (refreshed?.accessToken) {
+        return requestInner<T>(path, options, refreshed.accessToken, true);
       }
     }
     notifySessionExpired();
@@ -166,7 +168,11 @@ async function request<T>(path: string, options: RequestInit = {}, token?: strin
 }
 
 export const api = {
-  restoreSession: () => requestInner<AuthResponse>("/auth/refresh", { method: "POST" }),
+  restoreSession: async () => {
+    const data = await refreshAuthSessionSingleFlight();
+    if (!data) throw new ApiError("Session expired", { status: 401 });
+    return data;
+  },
 
   login: (username: string, password: string) =>
     requestInner<AuthResponse>("/auth/login", {
@@ -251,6 +257,9 @@ export const api = {
 
   deleteSubtask: (token: string, id: string) =>
     request<void>(`/subtasks/${id}`, { method: "DELETE" }, token),
+
+  getSubtaskActivity: (token: string, id: string) =>
+    request<{ logs: ActivityLog[] }>(`/subtasks/${id}/activity`, {}, token),
 
   getComments: (token: string, entityType: string, entityId: string) =>
     request<{ comments: Comment[] }>(`/comments?entity_type=${entityType}&entity_id=${entityId}`, {}, token),
@@ -602,12 +611,96 @@ export const api = {
       body: JSON.stringify({ status }),
     }, token),
 
-  recordInvoicePayment: (token: string, workspaceId: string, invoiceId: string, data: { note?: string; file?: File | null }) => {
+  recordInvoicePayment: (
+    token: string,
+    workspaceId: string,
+    invoiceId: string,
+    data: {
+      amount?: number;
+      method?: string;
+      reference?: string;
+      note?: string;
+      paid_at?: string;
+      file?: File | null;
+    }
+  ) => {
     const form = new FormData();
+    if (data.amount !== undefined) form.append("amount", String(data.amount));
+    if (data.method) form.append("method", data.method);
+    if (data.reference) form.append("reference", data.reference);
     if (data.note !== undefined) form.append("note", data.note);
+    if (data.paid_at) form.append("paid_at", data.paid_at);
     if (data.file) form.append("proof", data.file);
     return uploadForm<{ invoice: InvoiceDetail }>(`/workspaces/${workspaceId}/billing/invoices/${invoiceId}/pay`, form, token);
   },
+
+  recordInvoiceRefund: (
+    token: string,
+    workspaceId: string,
+    invoiceId: string,
+    data: { amount?: number; method?: string; reference?: string; note?: string }
+  ) =>
+    request<{ invoice: InvoiceDetail }>(`/workspaces/${workspaceId}/billing/invoices/${invoiceId}/refund`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }, token),
+
+  listBillingPayments: (token: string, workspaceId: string) =>
+    request<{ payments: InvoicePayment[] }>(`/workspaces/${workspaceId}/billing/payments`, {}, token),
+
+  getBillingReconciliation: (token: string, workspaceId: string) =>
+    request<{ report: BillingReconciliationReport }>(`/workspaces/${workspaceId}/billing/reconciliation`, {}, token),
+
+  listReimbursements: (token: string, workspaceId: string) =>
+    request<{ reimbursements: Reimbursement[] }>(`/workspaces/${workspaceId}/billing/reimbursements`, {}, token),
+
+  createReimbursement: (
+    token: string,
+    workspaceId: string,
+    data: {
+      title: string;
+      category: string;
+      amount: number;
+      expense_date: string;
+      notes?: string;
+      receipt?: File | null;
+    }
+  ) => {
+    const form = new FormData();
+    form.append("title", data.title);
+    form.append("category", data.category);
+    form.append("amount", String(data.amount));
+    form.append("expense_date", data.expense_date);
+    if (data.notes) form.append("notes", data.notes);
+    if (data.receipt) form.append("receipt", data.receipt);
+    return uploadForm<{ reimbursement: Reimbursement }>(`/workspaces/${workspaceId}/billing/reimbursements`, form, token);
+  },
+
+  submitReimbursement: (token: string, workspaceId: string, reimbursementId: string) =>
+    request<{ reimbursement: Reimbursement }>(
+      `/workspaces/${workspaceId}/billing/reimbursements/${reimbursementId}/submit`,
+      { method: "POST" },
+      token
+    ),
+
+  reviewReimbursement: (
+    token: string,
+    workspaceId: string,
+    reimbursementId: string,
+    data: { decision: "approved" | "rejected"; note?: string }
+  ) =>
+    request<{ reimbursement: Reimbursement }>(
+      `/workspaces/${workspaceId}/billing/reimbursements/${reimbursementId}/review`,
+      { method: "POST", body: JSON.stringify(data) },
+      token
+    ),
+
+  payReimbursement: (token: string, workspaceId: string, reimbursementId: string) =>
+    request<{ reimbursement: Reimbursement }>(
+      `/workspaces/${workspaceId}/billing/reimbursements/${reimbursementId}/pay`,
+      { method: "POST" },
+      token
+    ),
 
   fetchInvoiceProof: async (token: string, workspaceId: string, invoiceId: string): Promise<Blob> => {
     const res = await fetch(`${API}/workspaces/${workspaceId}/billing/invoices/${invoiceId}/proof`, {
@@ -628,6 +721,62 @@ export const api = {
     a.download = filename;
     a.click();
     URL.revokeObjectURL(url);
+  },
+
+  listChatConversations: (token: string, workspaceId: string) =>
+    request<{ conversations: ChatConversation[] }>(`/workspaces/${workspaceId}/messaging/conversations`, {}, token),
+
+  openTeamChat: (token: string, workspaceId: string, teamId: string) =>
+    request<{ conversation: ChatConversation }>(`/workspaces/${workspaceId}/messaging/conversations/team/${teamId}`, {
+      method: "POST",
+    }, token),
+
+  createGroupChat: (token: string, workspaceId: string, data: { title: string; member_user_ids: string[] }) =>
+    request<{ conversation: ChatConversation }>(`/workspaces/${workspaceId}/messaging/conversations/group`, {
+      method: "POST",
+      body: JSON.stringify(data),
+    }, token),
+
+  openDirectChat: (token: string, workspaceId: string, peerUserId: string) =>
+    request<{ conversation: ChatConversation }>(`/workspaces/${workspaceId}/messaging/conversations/direct`, {
+      method: "POST",
+      body: JSON.stringify({ peer_user_id: peerUserId }),
+    }, token),
+
+  listChatMessages: (token: string, workspaceId: string, conversationId: string) =>
+    request<{ messages: ChatMessage[] }>(
+      `/workspaces/${workspaceId}/messaging/conversations/${conversationId}/messages`,
+      {},
+      token
+    ),
+
+  sendChatMessage: (token: string, workspaceId: string, conversationId: string, body: string) =>
+    request<{ message: ChatMessage }>(`/workspaces/${workspaceId}/messaging/conversations/${conversationId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ body }),
+    }, token),
+
+  sendChatVoiceNote: (token: string, workspaceId: string, conversationId: string, audio: Blob, durationMs?: number) => {
+    const form = new FormData();
+    form.append("audio", audio, "voice.webm");
+    if (durationMs !== undefined) form.append("duration_ms", String(durationMs));
+    return uploadForm<{ message: ChatMessage }>(
+      `/workspaces/${workspaceId}/messaging/conversations/${conversationId}/voice`,
+      form,
+      token
+    );
+  },
+
+  fetchChatVoiceNote: async (token: string, workspaceId: string, conversationId: string, messageId: string) => {
+    const res = await fetch(
+      `${API}/workspaces/${workspaceId}/messaging/conversations/${conversationId}/messages/${messageId}/voice`,
+      { headers: headers(token, false), credentials: "include" }
+    );
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({ error: res.statusText }));
+      throw new ApiError(body.error ?? "Failed to load voice note", { status: res.status });
+    }
+    return res.blob();
   },
 
   getVersion: () => request<AppVersion>("/version"),

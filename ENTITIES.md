@@ -1,6 +1,6 @@
 # Entities & Project Structure
 
-**Jellyfish Workspace (TMS) · v2.3.0**
+**Jellyfish Workspace (TMS) · v2.4.11**
 
 This document maps the application's **entities**, **database tables**, **relationships**, and **code layout** so you can understand the project quickly.
 

@@ -61,6 +61,7 @@ export function TeamsPage() {
 
   const canReviewJoin = hasPermission("team.review_join_request") || hasPermission("team.manage_members") || isOwner;
   const canCreateTeam = hasPermission("team.create") || isOwner;
+  const canOpenTeamChat = hasPermission("message.view");
 
   const selectedTeam = useMemo(
     () => teams.find((t) => t.id === selectedTeamId) ?? null,
@@ -262,23 +263,36 @@ export function TeamsPage() {
     ) : null
   ) : null;
 
-  const joinActions = selectedTeam && !joinStatus.is_member && !joinStatus.pending ? (
-    <PermissionGate permission="team.request_join">
-      <>
-        {joinStatus.last_rejected && (
-          <span className="resource-rejected-note">Previous request was rejected</span>
-        )}
+  const joinActions = (
+    <>
+      {selectedTeam && joinStatus.is_member && canOpenTeamChat ? (
         <button
           type="button"
-          className="btn btn-secondary btn-sm"
-          disabled={actionId === selectedTeam.id}
-          onClick={() => void handleRequestJoin(selectedTeam)}
+          className="btn btn-primary btn-sm"
+          onClick={() => navigate(`/messages?team=${selectedTeam.id}`)}
         >
-          {joinStatus.last_rejected ? "Request again" : "Request to join"}
+          Team chat
         </button>
-      </>
-    </PermissionGate>
-  ) : null;
+      ) : null}
+      {selectedTeam && !joinStatus.is_member && !joinStatus.pending ? (
+        <PermissionGate permission="team.request_join">
+          <>
+            {joinStatus.last_rejected && (
+              <span className="resource-rejected-note">Previous request was rejected</span>
+            )}
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={actionId === selectedTeam.id}
+              onClick={() => void handleRequestJoin(selectedTeam)}
+            >
+              {joinStatus.last_rejected ? "Request again" : "Request to join"}
+            </button>
+          </>
+        </PermissionGate>
+      ) : null}
+    </>
+  );
 
   if (permissionsLoading || initialLoading) {
     return <TablePageSkeleton cols={3} filters={0} />;

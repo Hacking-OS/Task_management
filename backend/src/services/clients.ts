@@ -1,6 +1,6 @@
 import { db } from "../db.js";
 import type { BillingClient } from "../types.js";
-import { ActivityLogger } from "./activityLogger.js";
+import { logBillingActivity, notifyBillingAudience } from "./billingEvents.js";
 import { requirePermission, requireWorkspaceOwnerOrAdmin } from "./authorization.js";
 import { isClientPortalUser, linkedClientSql } from "./clientPortal.js";
 import {
@@ -74,14 +74,24 @@ export function createClient(
     VALUES (?, ?, ?, ?, ?, ?, ?)
   `).run(id, workspaceId, name, email, company, hourlyRate, notes);
 
-  ActivityLogger.log({
+  logBillingActivity({
     userId,
     workspaceId,
-    entityType: "workspace",
+    entityType: "client",
     entityId: id,
     action: "client_created",
     description: `Created billing client ${name}`,
     metadata: { client_id: id, hourly_rate: hourlyRate },
+  });
+  notifyBillingAudience({
+    actorUserId: userId,
+    workspaceId,
+    type: "info",
+    title: "Billing client added",
+    message: `Client "${name}" was added to the workspace.`,
+    entityType: "workspace",
+    entityId: workspaceId,
+    metadata: { client_id: id, action: "view_billing" },
   });
   return getClientRow(workspaceId, id) as BillingClient;
 }
@@ -119,6 +129,31 @@ export function updateClient(
     WHERE id = ?
   `).run(name, email, company, hourlyRate, notes, status, clientId);
 
+  logBillingActivity({
+    userId,
+    workspaceId,
+    entityType: "client",
+    entityId: clientId,
+    action: status !== existing.status && status === "archived" ? "client_archived" : "client_updated",
+    description:
+      status !== existing.status && status === "archived"
+        ? `Archived billing client ${name}`
+        : `Updated billing client ${name}`,
+    metadata: { client_id: clientId, status },
+  });
+  if (status !== existing.status && status === "archived") {
+    notifyBillingAudience({
+      actorUserId: userId,
+      workspaceId,
+      clientId,
+      type: "warning",
+      title: "Client archived",
+      message: `Billing client "${name}" was archived.`,
+      entityType: "workspace",
+      entityId: workspaceId,
+      metadata: { client_id: clientId, action: "view_billing" },
+    });
+  }
   return getClientRow(workspaceId, clientId) as BillingClient;
 }
 
@@ -132,5 +167,14 @@ export function deleteClient(userId: string, workspaceId: string, clientId: stri
   if (invoiceCount.c > 0) {
     throw new Error("Cannot delete a client with invoices. Archive the client instead.");
   }
+  logBillingActivity({
+    userId,
+    workspaceId,
+    entityType: "client",
+    entityId: clientId,
+    action: "client_deleted",
+    description: `Deleted billing client ${existing.name}`,
+    metadata: { client_id: clientId },
+  });
   db.prepare("DELETE FROM workspace_clients WHERE id = ?").run(clientId);
 }

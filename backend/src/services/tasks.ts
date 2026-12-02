@@ -142,17 +142,6 @@ export function createTaskInWorkspace(
     entityType: "task",
     entityId: task.id,
   });
-  if (task.assignee_id && task.assignee_id !== userId) {
-    notify({
-      userId: task.assignee_id,
-      type: "assignment",
-      title: "Task assigned",
-      message: `You were assigned "${task.title}".`,
-      workspaceId: task.workspace_id,
-      entityType: "task",
-      entityId: task.id,
-    });
-  }
   return enrichWithAssignees("task", db.prepare("SELECT * FROM tasks WHERE id = ?").get(id) as Task);
 }
 
@@ -220,6 +209,17 @@ export function updateTask(
   if (updates.assignee_ids !== undefined) {
     setAssigneeIds(userId, wsId, "task", task.id, updates.assignee_ids, task.title, "task.assign");
     task = db.prepare("SELECT * FROM tasks WHERE id = ?").get(taskId) as Task;
+  } else if (updates.assignee_id !== undefined && updates.assignee_id !== existing.assignee_id) {
+    setAssigneeIds(
+      userId,
+      wsId,
+      "task",
+      task.id,
+      updates.assignee_id ? [updates.assignee_id] : [],
+      task.title,
+      "task.assign"
+    );
+    task = db.prepare("SELECT * FROM tasks WHERE id = ?").get(taskId) as Task;
   }
 
   if (nextSeverity !== existing.severity) {
@@ -278,38 +278,6 @@ export function updateTask(
       description: `Task "${task.title}" priority changed to ${task.priority}`,
       metadata: { from: existing.priority, to: task.priority },
     });
-  }
-
-  if (updates.assignee_id !== undefined && updates.assignee_id !== existing.assignee_id) {
-    ActivityLogger.log({
-      userId,
-      workspaceId: task.workspace_id,
-      entityType: "task",
-      entityId: task.id,
-      action: "assignment_changed",
-      description: `Assignment changed for "${task.title}"`,
-      metadata: { from: existing.assignee_id, to: task.assignee_id },
-    });
-    notify({
-      userId,
-      type: "assignment",
-      title: "Assignment changed",
-      message: `Assignment updated for "${task.title}".`,
-      workspaceId: task.workspace_id,
-      entityType: "task",
-      entityId: task.id,
-    });
-    if (task.assignee_id && task.assignee_id !== userId) {
-      notify({
-        userId: task.assignee_id,
-        type: "assignment",
-        title: "Task assigned",
-        message: `You were assigned "${task.title}".`,
-        workspaceId: task.workspace_id,
-        entityType: "task",
-        entityId: task.id,
-      });
-    }
   }
 
   if (updates.title || updates.description) {

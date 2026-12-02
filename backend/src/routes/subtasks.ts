@@ -7,6 +7,7 @@ import {
   requirePermFromQuery,
 } from "../middleware/workspaceAuth.js";
 import { paramString } from "../utils/params.js";
+import { ActivityLogger } from "../services/activityLogger.js";
 import * as subtaskService from "../services/subtasks.js";
 
 const router = Router();
@@ -31,6 +32,19 @@ router.post("/", requirePermFromBody("workspace_id", "subtask.create"), (req, re
   try {
     const subtask = subtaskService.createSubtask(req.userId!, req.body);
     res.status(201).json({ subtask });
+  } catch (error) {
+    handleServiceError(res, error);
+  }
+});
+
+router.get("/:id/activity", requireEntityPerm("subtasks", "subtask.view"), (req, res) => {
+  try {
+    const subtask = subtaskService.getSubtask(req.userId!, paramString(req.params.id));
+    if (!subtask) {
+      res.status(404).json({ error: "Subtask not found" });
+      return;
+    }
+    res.json({ logs: ActivityLogger.forEntity(req.userId!, "subtask", paramString(req.params.id)) });
   } catch (error) {
     handleServiceError(res, error);
   }

@@ -80,6 +80,7 @@ export function AppLayout() {
           { to: "/issues", label: "Issues", icon: "issues", permission: "issue.view" },
           { to: "/subtasks", label: "Subtasks", icon: "subtasks", permission: "subtask.view" },
           { to: "/teams", label: "Teams", icon: "workspaces", permission: "team.view" },
+          { to: "/messages", label: "Messages", icon: "messages", permission: "message.view" },
           { to: "/projects", label: "Projects", icon: "workspaces", permission: "project.view" },
           { to: "/assignments", label: "Assignments", icon: "assignments", anyOf: ["task.view", "issue.view", "subtask.view"] },
         ],
@@ -107,6 +108,7 @@ export function AppLayout() {
     if (p.startsWith("/tasks")) return "Tasks";
     if (p.startsWith("/issues")) return "Issues";
     if (p.startsWith("/teams")) return "Teams";
+    if (p.startsWith("/messages")) return "Messages";
     if (p.startsWith("/projects")) return "Projects";
     if (p.startsWith("/notifications")) return "Notifications";
     if (p.startsWith("/activity")) return "Activity";

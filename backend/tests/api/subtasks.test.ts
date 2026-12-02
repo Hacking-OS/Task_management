@@ -60,6 +60,19 @@ describe("subtask API", () => {
     expect(res.body.subtask.workspace_id).toBe(fixture.id);
   });
 
+  it("returns activity logs for a subtask", async () => {
+    const task = await createTask(fixture.owner, fixture.id);
+    const subtask = await createSubtask(fixture.owner, fixture.id, task.id, "Audited");
+
+    const res = await agent
+      .get(`/api/subtasks/${subtask.id}/activity`)
+      .set(authHeader(fixture.owner.accessToken))
+      .expect(200);
+
+    expect(Array.isArray(res.body.logs)).toBe(true);
+    expect(res.body.logs.some((l: { action: string }) => l.action === "created")).toBe(true);
+  });
+
   it("owner can patch update a subtask", async () => {
     const task = await createTask(fixture.owner, fixture.id);
     const subtask = await createSubtask(fixture.owner, fixture.id, task.id, "Before Update");

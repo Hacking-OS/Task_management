@@ -120,17 +120,6 @@ export function createIssueInWorkspace(
     entityType: "issue",
     entityId: issue.id,
   });
-  if (issue.assignee_id && issue.assignee_id !== userId) {
-    notify({
-      userId: issue.assignee_id,
-      type: "assignment",
-      title: "Issue assigned",
-      message: `You were assigned issue "${issue.title}".`,
-      workspaceId: issue.workspace_id,
-      entityType: "issue",
-      entityId: issue.id,
-    });
-  }
   return issue;
 }
 
@@ -176,6 +165,17 @@ export function updateIssue(
   let issue = db.prepare("SELECT * FROM issues WHERE id = ?").get(issueId) as Issue;
   if (updates.assignee_ids !== undefined) {
     setAssigneeIds(userId, wsId, "issue", issue.id, updates.assignee_ids, issue.title, "issue.assign");
+    issue = db.prepare("SELECT * FROM issues WHERE id = ?").get(issueId) as Issue;
+  } else if (updates.assignee_id !== undefined && updates.assignee_id !== existing.assignee_id) {
+    setAssigneeIds(
+      userId,
+      wsId,
+      "issue",
+      issue.id,
+      updates.assignee_id ? [updates.assignee_id] : [],
+      issue.title,
+      "issue.assign"
+    );
     issue = db.prepare("SELECT * FROM issues WHERE id = ?").get(issueId) as Issue;
   }
 
@@ -251,38 +251,6 @@ export function updateIssue(
       description: `Issue "${issue.title}" priority changed to ${issue.priority}`,
       metadata: { from: existing.priority, to: issue.priority },
     });
-  }
-
-  if (updates.assignee_id !== undefined && updates.assignee_id !== existing.assignee_id) {
-    ActivityLogger.log({
-      userId,
-      workspaceId: issue.workspace_id,
-      entityType: "issue",
-      entityId: issue.id,
-      action: "assignment_changed",
-      description: `Assignment changed for issue "${issue.title}"`,
-      metadata: { from: existing.assignee_id, to: issue.assignee_id },
-    });
-    notify({
-      userId,
-      type: "assignment",
-      title: "Assignment changed",
-      message: `Assignment updated for issue "${issue.title}".`,
-      workspaceId: issue.workspace_id,
-      entityType: "issue",
-      entityId: issue.id,
-    });
-    if (issue.assignee_id && issue.assignee_id !== userId) {
-      notify({
-        userId: issue.assignee_id,
-        type: "assignment",
-        title: "Issue assigned",
-        message: `You were assigned issue "${issue.title}".`,
-        workspaceId: issue.workspace_id,
-        entityType: "issue",
-        entityId: issue.id,
-      });
-    }
   }
 
   return enrichWithAssignees("issue", issue);

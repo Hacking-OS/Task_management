@@ -32,6 +32,18 @@ export function ActivityItem({ log }: Props) {
     comment_deleted: "Comment removed",
     file_uploaded: "File attached",
     file_deleted: "File removed",
+    invoice_created: "Invoice",
+    invoice_status_changed: "Invoice status",
+    invoice_paid: "Invoice paid",
+    invoice_payment_updated: "Payment",
+    client_created: "Client",
+    client_updated: "Client",
+    client_archived: "Client",
+    client_deleted: "Client",
+    portal_linked: "Portal",
+    portal_unlinked: "Portal",
+    timesheet_reviewed: "Timesheet",
+    timesheet_logged: "Timesheet",
   };
   const actionLabel = actionLabels[log.action] ?? log.action.replace(/_/g, " ");
 

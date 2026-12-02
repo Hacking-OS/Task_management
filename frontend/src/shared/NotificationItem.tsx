@@ -9,6 +9,7 @@ import {
   notificationTypeClass,
   parseNotificationMetadata,
 } from "../utils/notificationUtils";
+import { useAppPaths } from "../hooks/useAppPaths";
 import { Icon, notificationIconName } from "./icons/Icon";
 
 interface NotificationItemProps {
@@ -31,11 +32,12 @@ export function NotificationItem({
   onClose,
 }: NotificationItemProps) {
   const navigate = useNavigate();
+  const paths = useAppPaths();
   const [busy, setBusy] = useState<"accept" | "reject" | "open" | null>(null);
   const meta = parseNotificationMetadata(n);
   const invite = isInviteNotification(n);
   const assignment = isAssignmentNotification(n);
-  const link = notificationEntityLink(n);
+  const link = notificationEntityLink(n, paths.portal);
   const typeClass = notificationTypeClass(n.type);
 
   const markReadIfNeeded = async () => {

@@ -10,6 +10,8 @@ import {
 } from "./authorization.js";
 import { getRoleBySlug } from "./workspaceRoles.js";
 import type { BillingClient } from "../types.js";
+import { logBillingActivity } from "./billingEvents.js";
+import { notify } from "./notifications.js";
 
 export interface ClientContact {
   id: string;
@@ -196,6 +198,26 @@ export function linkClientContact(
     VALUES (?, ?, ?, ?)
   `).run(id, workspaceId, client.id, user.id);
 
+  logBillingActivity({
+    userId: actorUserId,
+    workspaceId,
+    entityType: "client",
+    entityId: client.id,
+    action: "portal_linked",
+    description: `Linked portal user ${user.username ?? email} to client ${client.name}`,
+    metadata: { client_id: client.id, contact_id: id, user_id: user.id },
+  });
+  notify({
+    userId: user.id,
+    type: "invite",
+    title: "Client portal access",
+    message: `You can now view bills and tasks for ${client.name} in the client portal.`,
+    workspaceId,
+    entityType: "workspace",
+    entityId: workspaceId,
+    metadata: { client_id: client.id, action: "view_portal" },
+  });
+
   return db.prepare(`
     SELECT cc.*, u.username, u.email, c.name AS client_name
     FROM workspace_client_contacts cc
@@ -208,8 +230,22 @@ export function linkClientContact(
 export function unlinkClientContact(actorUserId: string, workspaceId: string, contactId: string): void {
   requireWorkspaceOwnerOrAdmin(actorUserId, workspaceId);
   const row = db.prepare(`
-    SELECT id FROM workspace_client_contacts WHERE id = ? AND workspace_id = ?
-  `).get(contactId, workspaceId) as { id: string } | undefined;
+    SELECT cc.id, cc.user_id, cc.client_id, c.name AS client_name
+    FROM workspace_client_contacts cc
+    INNER JOIN workspace_clients c ON c.id = cc.client_id
+    WHERE cc.id = ? AND cc.workspace_id = ?
+  `).get(contactId, workspaceId) as
+    | { id: string; user_id: string; client_id: string; client_name: string }
+    | undefined;
   if (!row) throw new Error("Client portal contact not found");
+  logBillingActivity({
+    userId: actorUserId,
+    workspaceId,
+    entityType: "client",
+    entityId: row.client_id,
+    action: "portal_unlinked",
+    description: `Removed client portal access for ${row.client_name}`,
+    metadata: { client_id: row.client_id, contact_id: contactId, user_id: row.user_id },
+  });
   db.prepare("DELETE FROM workspace_client_contacts WHERE id = ?").run(contactId);
 }

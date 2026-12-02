@@ -34,6 +34,7 @@ import { TimesheetsPage } from "../pages/timesheets/TimesheetsPage";
 import { BillingPage } from "../pages/billing/BillingPage";
 import { SettingsPage } from "../pages/settings/SettingsPage";
 import { TeamsPage } from "../pages/teams/TeamsPage";
+import { MessagesPage } from "../pages/messages/MessagesPage";
 import { ProjectsPage } from "../pages/projects/ProjectsPage";
 import { SecurityCenterPage } from "../pages/security/SecurityCenterPage";
 import { WorkspaceOnboardingPage } from "../pages/onboarding/WorkspaceOnboardingPage";
@@ -102,6 +103,7 @@ function ProtectedAppRoutes() {
                     <Route path="subtasks" element={<RequirePermission permission="subtask.view"><SubtasksPage /></RequirePermission>} />
                     <Route path="assignments" element={<RequirePermission anyOf={["task.view", "issue.view", "subtask.view"]}><AssignmentsPage /></RequirePermission>} />
                     <Route path="teams" element={<RequirePermission permission="team.view"><TeamsPage /></RequirePermission>} />
+                    <Route path="messages" element={<RequirePermission permission="message.view"><MessagesPage /></RequirePermission>} />
                     <Route path="teams/:teamId" element={<RequirePermission permission="team.view"><TeamsPage /></RequirePermission>} />
                     <Route path="projects" element={<RequirePermission permission="project.view"><ProjectsPage /></RequirePermission>} />
                     <Route path="projects/:projectId" element={<RequirePermission permission="project.view"><ProjectsPage /></RequirePermission>} />

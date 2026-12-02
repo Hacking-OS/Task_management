@@ -1,6 +1,6 @@
 # Jellyfish Workspace (TMS)
 
-**Version 2.3.0**
+**Version 2.4.11**
 
 A full-stack **Task Management System** for multi-workspace teams — manage **tasks**, **issues**, **subtasks**, **files**, **timesheets**, **billing**, a **client portal**, **notifications**, and **activity** with tri-state RBAC, approval flows, teams, and server-authoritative security.
 
@@ -17,6 +17,13 @@ See [CHANGELOG.md](CHANGELOG.md) for release notes and [ENTITIES.md](ENTITIES.md
 | Tests | Jest + Supertest (backend), RTL (frontend), Playwright E2E |
 
 ---
+
+## What's new in 2.4.11
+
+- **Invoice creator** — billing management wizard (hours, discounts, optional payment on create)
+- **Easy payments & refunds** — quick pay on invoices; managers record refunds; client vs manager role guide
+- **Timesheet billing review** — dialog-based accept/reject; delete only on pending hours
+- **Messaging, finance ledger, reimbursements** — see [CHANGELOG.md](CHANGELOG.md) for full notes
 
 ## What's new in 2.3.0
 
@@ -343,7 +350,7 @@ All protected routes require `Authorization: Bearer <token>`.
 
 Workspace-scoped operations validate that the authenticated user is a member and that resources belong to the requested workspace. Denied requests may include `permission`, `approval_available`, `security_version`, and `requestId`.
 
-**Note:** Application version `2.3.0` does **not** change API URL prefixes — routes remain `/api/*` (no `/api/v2`). Internal billing UI is at `/billing`. Client members use `/portal`.
+**Note:** Application version `2.4.11` does **not** change API URL prefixes — routes remain `/api/*` (no `/api/v2`). Internal billing UI is at `/billing`. Client members use `/portal`.
 
 ---
 

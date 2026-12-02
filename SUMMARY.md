@@ -34,13 +34,20 @@ The frontend proxies `/api` to the backend during development (Vite port 5173 �
 | **Activity log** | Auditable history on workspace and entity actions |
 | **Files** | Categorized uploads (task, issue, subtask, comment, general) |
 | **Timesheets** | Hours logged per work item |
-| **Billing** | Clients, invoices from accepted timesheets, proof of payment |
+| **Billing** | Invoicing, payment ledger (partial payments), reconciliation, reimbursements, client portal pay flows |
 | **Client portal** | Linked clients manage tasks, pay bills, and view related timesheets |
+| **Messaging** | Team channels, group and direct chats, real-time messages, voice notes, WebRTC calls and screen share |
 | **Dashboard** | Aggregated stats and Recharts visualizations |
 
 ---
 
-## Recent improvements (2.3.0)
+## Recent improvements (2.4.11)
+
+- **Invoice creator**, quick payments/refunds, and billing role guide for clients vs managers vs team
+- **Timesheet day panel** billing review dialog; in-place data refresh without full-page flicker
+- See [CHANGELOG.md](CHANGELOG.md) for messaging, finance, and migration fixes since 2.3.0
+
+## Previous highlights (2.3.0)
 
 - **Client portal** at `/portal` — `client` role users create/manage their tasks, pay their invoices, and view related timesheets
 - **`workspace_client_contacts`** links a registered user to one billing client; owners/admins grant access from Billing → Clients
@@ -59,7 +66,9 @@ The frontend proxies `/api` to the backend during development (Vite port 5173 �
 
 ### 2. Notifications & activity
 - Backend emits notifications and activity logs for task/issue/subtask assign/create/update/delete, comments, and file upload/delete
-- Frontend activity labels and notification deep-links updated
+- **Billing & timesheets** — invoice lifecycle, client/portal changes, and timesheet review write normalized activity logs and in-app notifications (portal contacts + billing staff); loggers are notified when review status changes
+- **Assignments** — multi-assignee changes notify each new assignee once via the shared assignments service
+- Frontend activity filters/labels and notification deep-links cover subtasks, billing, and portal routes
 
 ### 3. UX polish
 - Global **toast** system for create/update/delete/patch/error feedback

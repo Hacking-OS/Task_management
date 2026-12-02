@@ -89,6 +89,12 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   { code: "notification.view", name: "View Notifications", description: "View notifications", group: "Collaboration" },
   { code: "notification.manage", name: "Manage Notifications", description: "Mark read and dismiss notifications", group: "Collaboration" },
 
+  // Messaging
+  { code: "message.view", name: "View Messages", description: "Open team, group, and direct conversations", group: "Messaging" },
+  { code: "message.send", name: "Send Messages", description: "Send text and voice notes in conversations", group: "Messaging" },
+  { code: "message.call", name: "Voice & Video Calls", description: "Start calls and screen sharing in conversations", group: "Messaging" },
+  { code: "message.create_group", name: "Create Group Chats", description: "Create group conversations in the workspace", group: "Messaging" },
+
   // Timesheets
   { code: "timesheet.view", name: "View Timesheets", description: "View own time entries", group: "Timesheets" },
   { code: "timesheet.view_all", name: "View All Timesheets", description: "View all workspace time entries", group: "Timesheets" },
@@ -100,8 +106,12 @@ export const PERMISSION_CATALOG: PermissionDefinition[] = [
   // Billing
   { code: "billing.view", name: "View Billing", description: "View clients, unbilled hours, and invoices", group: "Billing" },
   { code: "billing.create", name: "Create Invoices", description: "Create client invoices from accepted timesheets", group: "Billing" },
-  { code: "billing.manage", name: "Manage Billing", description: "Mark invoices paid or void and attach proof of payment", group: "Billing" },
+  { code: "billing.manage", name: "Manage Billing", description: "Create invoices from accepted hours, record payments, void invoices, and attach proof", group: "Billing" },
   { code: "billing.pay", name: "Pay Invoices", description: "Record payment and proof of payment on invoices for linked clients", group: "Billing" },
+  { code: "billing.reconcile", name: "Reconcile Billing", description: "View reconciliation between invoices, payments, and reimbursements", group: "Billing" },
+  { code: "reimbursement.view", name: "View Reimbursements", description: "View expense reimbursement requests", group: "Billing" },
+  { code: "reimbursement.submit", name: "Submit Reimbursements", description: "Create and submit expense reimbursement requests", group: "Billing" },
+  { code: "reimbursement.manage", name: "Manage Reimbursements", description: "Approve, reject, and pay reimbursements", group: "Billing" },
 
   // Members
   { code: "member.view", name: "View Members", description: "View workspace members", group: "Members" },
@@ -118,8 +128,10 @@ const omit = (...codes: string[]) => V.filter((p) => !codes.includes(p));
 const BASE = [
   "workspace.view", "task.view", "issue.view", "subtask.view", "file.view", "file.download",
   "comment.view", "activity.view", "notification.view", "notification.manage", "member.view", "team.view",
+  "message.view", "message.send",
   "project.view",
   "timesheet.view", "timesheet.create", "timesheet.edit",
+  "reimbursement.view", "reimbursement.submit",
 ];
 
 const ENGINEER = [
@@ -134,6 +146,7 @@ const TEAM_LEAD = [
   ...ENGINEER,
   "task.assign", "issue.assign", "subtask.assign", "team.manage_members",
   "team.create", "team.request_join", "team.review_join_request",
+  "message.call", "message.create_group",
 ];
 
 const MANAGER = [
@@ -144,7 +157,8 @@ const MANAGER = [
   "task.delete", "issue.delete", "subtask.delete",
   "workspace.settings",
   "timesheet.view_all", "timesheet.delete", "timesheet.review",
-  "billing.view", "billing.create", "billing.manage",
+  "billing.view", "billing.create", "billing.manage", "billing.reconcile",
+  "reimbursement.manage",
 ];
 
 const ADMIN_APPROVAL_DECIDE = [

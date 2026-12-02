@@ -1,5 +1,6 @@
 import { db } from "./db.js";
 import { DEFAULT_ROLE_PERMISSIONS } from "./permissions/catalog.js";
+import { seedPermissions } from "./services/permissions.js";
 
 function columnExists(table: string, column: string): boolean {
   const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
@@ -317,11 +318,59 @@ export function runMigrations(): void {
   migrateProjects();
   migrateBilling();
   migrateClientPortal();
+  migrateMessaging();
+  migrateMessagingPermissions();
+  migrateBillingFinance();
+  migrateInvoicePaymentKinds();
+  migrateBillingFinancePermissions();
   migrateRelaxApprovalRequestStatus();
   migrateRelaxTeamJoinRequestStatus();
 }
 
+function migrateMessaging(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS chat_conversations (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL CHECK(kind IN ('team', 'group', 'direct')),
+      team_id TEXT REFERENCES workspace_teams(id) ON DELETE CASCADE,
+      title TEXT,
+      created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_team_channel ON chat_conversations(workspace_id, team_id)
+      WHERE team_id IS NOT NULL;
+
+    CREATE TABLE IF NOT EXISTS chat_conversation_members (
+      conversation_id TEXT NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      joined_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (conversation_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_chat_members_user ON chat_conversation_members(user_id);
+
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id TEXT PRIMARY KEY,
+      conversation_id TEXT NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+      sender_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      kind TEXT NOT NULL DEFAULT 'text' CHECK(kind IN ('text', 'voice', 'system')),
+      body TEXT NOT NULL DEFAULT '',
+      voice_path TEXT,
+      voice_mime TEXT,
+      voice_duration_ms INTEGER,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_chat_messages_conv ON chat_messages(conversation_id, created_at);
+  `);
+}
+
+export function migrateMessagingPermissions(): void {
+  grantNewCatalogPermissions((code) => code.startsWith("message."));
+}
+
 function grantNewCatalogPermissions(match: (code: string) => boolean): void {
+  seedPermissions();
   const roles = db.prepare(`
     SELECT id, slug FROM workspace_roles WHERE is_system = 1
   `).all() as { id: string; slug: string }[];
@@ -351,6 +400,105 @@ export function migrateProjectPermissions(): void {
 export function migrateBillingPermissions(): void {
   grantNewCatalogPermissions(
     (code) => code.startsWith("billing.") || code === "timesheet.review"
+  );
+}
+
+function migrateBillingFinance(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS invoice_payments (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+      amount REAL NOT NULL CHECK(amount > 0),
+      method TEXT NOT NULL DEFAULT 'other' CHECK(method IN ('wire','ach','card','check','cash','other')),
+      reference TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT '',
+      paid_at TEXT NOT NULL DEFAULT (datetime('now')),
+      proof_filename TEXT,
+      proof_mime TEXT,
+      proof_size INTEGER,
+      proof_path TEXT,
+      recorded_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_invoice_payments_ws ON invoice_payments(workspace_id, paid_at);
+    CREATE INDEX IF NOT EXISTS idx_invoice_payments_invoice ON invoice_payments(invoice_id);
+
+    CREATE TABLE IF NOT EXISTS reimbursements (
+      id TEXT PRIMARY KEY,
+      workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+      requester_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'other' CHECK(category IN ('travel','meals','supplies','software','other')),
+      amount REAL NOT NULL CHECK(amount > 0),
+      expense_date TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','submitted','approved','rejected','paid')),
+      notes TEXT NOT NULL DEFAULT '',
+      reviewer_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      reviewed_at TEXT,
+      review_note TEXT NOT NULL DEFAULT '',
+      paid_at TEXT,
+      receipt_filename TEXT,
+      receipt_mime TEXT,
+      receipt_size INTEGER,
+      receipt_path TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_reimbursements_ws ON reimbursements(workspace_id, status);
+    CREATE INDEX IF NOT EXISTS idx_reimbursements_user ON reimbursements(requester_id);
+  `);
+
+  addColumnIfMissing("invoices", "amount_paid", "REAL NOT NULL DEFAULT 0");
+
+  const paidRows = db.prepare(`
+    SELECT id, workspace_id, amount, created_by, payment_note, paid_at
+    FROM invoices
+    WHERE status = 'paid' AND amount > 0
+  `).all() as {
+    id: string;
+    workspace_id: string;
+    amount: number;
+    created_by: string;
+    payment_note: string;
+    paid_at: string | null;
+  }[];
+
+  const hasPayment = db.prepare(`
+    SELECT 1 FROM invoice_payments WHERE invoice_id = ? LIMIT 1
+  `);
+
+  const insertLegacy = db.prepare(`
+    INSERT INTO invoice_payments (
+      id, workspace_id, invoice_id, amount, method, note, paid_at, recorded_by
+    ) VALUES (?, ?, ?, ?, 'other', ?, COALESCE(?, datetime('now')), ?)
+  `);
+
+  for (const inv of paidRows) {
+    if (hasPayment.get(inv.id)) {
+      db.prepare(`UPDATE invoices SET amount_paid = ? WHERE id = ?`).run(inv.amount, inv.id);
+      continue;
+    }
+    insertLegacy.run(
+      crypto.randomUUID(),
+      inv.workspace_id,
+      inv.id,
+      inv.amount,
+      inv.payment_note || "",
+      inv.paid_at,
+      inv.created_by
+    );
+    db.prepare(`UPDATE invoices SET amount_paid = ? WHERE id = ?`).run(inv.amount, inv.id);
+  }
+}
+
+export function migrateInvoicePaymentKinds(): void {
+  addColumnIfMissing("invoice_payments", "kind", "TEXT NOT NULL DEFAULT 'payment'");
+}
+
+export function migrateBillingFinancePermissions(): void {
+  grantNewCatalogPermissions(
+    (code) => code.startsWith("billing.reconcile") || code.startsWith("reimbursement.")
   );
 }
 

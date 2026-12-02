@@ -43,6 +43,13 @@ export function SubtasksPage() {
   const [fieldErrors, setFieldErrors] = useState<{ title?: string; parent?: string }>({});
   const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const highlightSubtaskId = searchParams.get("subtask_id") ?? "";
+
+  useEffect(() => {
+    if (!highlightSubtaskId) return;
+    const row = document.querySelector(`[data-subtask-id="${highlightSubtaskId}"]`);
+    row?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [highlightSubtaskId, subtasks.length, loading]);
 
   const load = () => {
     if (!token || !activeWorkspace?.id) return;
@@ -270,7 +277,11 @@ export function SubtasksPage() {
             </thead>
             <tbody>
               {filtered.map((s) => (
-                <tr key={s.id}>
+                <tr
+                  key={s.id}
+                  data-subtask-id={s.id}
+                  className={s.id === highlightSubtaskId ? "row-highlight" : undefined}
+                >
                   <td>{s.title}</td>
                   <td>{s.task_id ? <Link to={`/tasks/${s.task_id}`}>{taskMap[s.task_id]?.title ?? s.task_id.slice(0, 8)}</Link> : "—"}</td>
                   <td>{s.issue_id ? <Link to={`/issues/${s.issue_id}`}>{issueMap[s.issue_id]?.title ?? s.issue_id.slice(0, 8)}</Link> : "—"}</td>

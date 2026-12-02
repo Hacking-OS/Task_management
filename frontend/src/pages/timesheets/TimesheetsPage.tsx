@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { useMembers } from "../../context/MembersContext";
@@ -37,7 +37,9 @@ export function TimesheetsPage() {
   const toast = useToast();
   const { activeWorkspace } = useWorkspace();
   const { getMemberByUserId } = useMembers();
-  const { hasPermission, isOwner } = usePermissions();
+  const { hasPermission, can, permissions } = usePermissions();
+  const canViewIssues = permissions.includes("issue.view");
+  const canViewSubtasks = permissions.includes("subtask.view");
   const paths = useAppPaths();
 
   const [entries, setEntries] = useState<TimeEntry[]>([]);
@@ -53,7 +55,9 @@ export function TimesheetsPage() {
   const [viewTab, setViewTab] = useState<ViewTab>("calendar");
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [dayPanelOpen, setDayPanelOpen] = useState(false);
-  const [reviewing, setReviewing] = useState(false);
+  const [drawerBusy, setDrawerBusy] = useState(false);
+  const toastRef = useRef(toast);
+  toastRef.current = toast;
   const [calendarMonth, setCalendarMonth] = useState(() => {
     const now = new Date();
     return { year: now.getFullYear(), month: now.getMonth() };
@@ -65,7 +69,7 @@ export function TimesheetsPage() {
   const [hours, setHours] = useState("1");
   const [description, setDescription] = useState("");
 
-  const canReviewBilling = hasPermission("timesheet.review") || isOwner;
+  const canReviewBilling = can("timesheet.review");
 
   const entityOptions = useMemo(() => {
     if (entityType === "task") return tasks.map((t) => ({ id: t.id, label: t.title }));
@@ -78,20 +82,32 @@ export function TimesheetsPage() {
     return entries.filter((entry) => entry.work_date === selectedDate);
   }, [entries, selectedDate, dayPanelOpen]);
 
-  const load = useCallback(async () => {
-    if (!token || !activeWorkspace) return;
+  const workspaceId = activeWorkspace?.id;
+
+  const refreshTimesheetData = useCallback(async () => {
+    if (!token || !workspaceId) return;
+    const [e, s] = await Promise.all([
+      api.listTimeEntries(token, workspaceId),
+      api.getTimeSummary(token, workspaceId),
+    ]);
+    setEntries(e.entries);
+    setSummary(s.summary);
+  }, [token, workspaceId]);
+
+  const loadInitial = useCallback(async () => {
+    if (!token || !workspaceId) return;
     setLoading(true);
     setError("");
     try {
       const [e, s, t, i, st] = await Promise.all([
-        api.listTimeEntries(token, activeWorkspace.id),
-        api.getTimeSummary(token, activeWorkspace.id),
-        api.getTasks(token, activeWorkspace.id),
-        hasPermission("issue.view")
-          ? api.getIssues(token, activeWorkspace.id).catch(() => ({ issues: [] as Issue[] }))
+        api.listTimeEntries(token, workspaceId),
+        api.getTimeSummary(token, workspaceId),
+        api.getTasks(token, workspaceId),
+        canViewIssues
+          ? api.getIssues(token, workspaceId).catch(() => ({ issues: [] as Issue[] }))
           : Promise.resolve({ issues: [] as Issue[] }),
-        hasPermission("subtask.view")
-          ? api.getSubtasks(token, { workspace_id: activeWorkspace.id }).catch(() => ({ subtasks: [] as Subtask[] }))
+        canViewSubtasks
+          ? api.getSubtasks(token, { workspace_id: workspaceId }).catch(() => ({ subtasks: [] as Subtask[] }))
           : Promise.resolve({ subtasks: [] as Subtask[] }),
       ]);
       setEntries(e.entries);
@@ -104,11 +120,11 @@ export function TimesheetsPage() {
     } finally {
       setLoading(false);
     }
-  }, [token, activeWorkspace, hasPermission]);
+  }, [token, workspaceId, canViewIssues, canViewSubtasks]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void loadInitial();
+  }, [loadInitial]);
 
   useEffect(() => {
     setEntityId("");
@@ -152,7 +168,7 @@ export function TimesheetsPage() {
     setSaving(true);
     setFormError("");
     try {
-      await api.createTimeEntry(token, activeWorkspace.id, {
+      const created = await api.createTimeEntry(token, activeWorkspace.id, {
         entity_type: entityType,
         entity_id: entityId,
         work_date: workDate,
@@ -161,7 +177,9 @@ export function TimesheetsPage() {
       });
       setDescription("");
       setHours("1");
-      await load();
+      setEntries((prev) => [...prev, created.entry]);
+      const s = await api.getTimeSummary(token, activeWorkspace.id);
+      setSummary(s.summary);
       if (workDate) {
         setSelectedDate(workDate);
         setDayPanelOpen(true);
@@ -176,22 +194,33 @@ export function TimesheetsPage() {
   };
 
   const remove = async (id: string) => {
-    if (!token || !activeWorkspace || !confirm("Delete this time entry?")) return;
+    if (!token || !activeWorkspace?.id) return;
+    if (!confirm("Delete this time entry?")) return;
+    setDrawerBusy(true);
     try {
       await api.deleteTimeEntry(token, activeWorkspace.id, id);
-      await load();
+      setEntries((prev) => prev.filter((entry) => entry.id !== id));
+      const s = await api.getTimeSummary(token, activeWorkspace.id);
+      setSummary(s.summary);
       toast.deleted("Time entry");
     } catch (err) {
       toast.fromError(err, "Could not delete time entry");
+      try {
+        await refreshTimesheetData();
+      } catch {
+        toastRef.current.fromError(err, "Could not refresh timesheets");
+      }
+    } finally {
+      setDrawerBusy(false);
     }
   };
 
   const handleReviewEntry = async (entryId: string, status: TimesheetReviewStatus) => {
-    if (!token || !activeWorkspace) return;
-    setReviewing(true);
+    if (!token || !activeWorkspace?.id) return;
+    setDrawerBusy(true);
     try {
-      await api.reviewTimeEntry(token, activeWorkspace.id, entryId, status);
-      await load();
+      const { entry } = await api.reviewTimeEntry(token, activeWorkspace.id, entryId, status);
+      setEntries((prev) => prev.map((e) => (e.id === entry.id ? entry : e)));
       toast.success(
         status === "accepted"
           ? "Entry accepted for billing"
@@ -201,24 +230,42 @@ export function TimesheetsPage() {
       );
     } catch (err) {
       toast.fromError(err, "Could not update billing review");
+      try {
+        await refreshTimesheetData();
+      } catch {
+        /* keep local state; user already saw error */
+      }
     } finally {
-      setReviewing(false);
+      setDrawerBusy(false);
     }
   };
 
   const handleReviewAll = async (status: "accepted" | "rejected") => {
     if (!token || !activeWorkspace || !selectedDate) return;
-    const ids = entries.filter((e) => e.work_date === selectedDate && !e.invoice_id).map((e) => e.id);
+    const ids = entries
+      .filter(
+        (e) =>
+          e.work_date === selectedDate &&
+          !e.invoice_id &&
+          (e.billing_status ?? "pending") === "pending"
+      )
+      .map((e) => e.id);
     if (ids.length === 0) return;
-    setReviewing(true);
+    setDrawerBusy(true);
     try {
-      await api.reviewTimeEntries(token, activeWorkspace.id, ids, status);
-      await load();
+      const { entries: updated } = await api.reviewTimeEntries(token, activeWorkspace.id, ids, status);
+      const patchById = new Map(updated.map((entry) => [entry.id, entry]));
+      setEntries((prev) => prev.map((entry) => patchById.get(entry.id) ?? entry));
       toast.success(status === "accepted" ? "Day accepted for billing" : "Day rejected for billing");
     } catch (err) {
       toast.fromError(err, "Could not update billing review");
+      try {
+        await refreshTimesheetData();
+      } catch {
+        /* ignore */
+      }
     } finally {
-      setReviewing(false);
+      setDrawerBusy(false);
     }
   };
 
@@ -395,7 +442,15 @@ export function TimesheetsPage() {
                   <td>{entry.user_id === user?.id ? "You" : resolveUserLabel(entry.user_id)}</td>
                   {hasPermission("timesheet.delete") && (
                     <td>
-                      <button type="button" className="btn btn-sm btn-danger" onClick={() => remove(entry.id)}>Delete</button>
+                      {!entry.invoice_id &&
+                      (entry.billing_status ?? "pending") === "pending" &&
+                      (entry.user_id === user?.id || hasPermission("timesheet.view_all")) ? (
+                        <button type="button" className="btn btn-sm btn-danger" onClick={() => remove(entry.id)}>
+                          Delete
+                        </button>
+                      ) : (
+                        <span className="muted">—</span>
+                      )}
                     </td>
                   )}
                 </tr>
@@ -422,11 +477,12 @@ export function TimesheetsPage() {
         currentUserId={user?.id}
         resolveUserLabel={resolveUserLabel}
         canReview={canReviewBilling}
-        reviewing={reviewing}
+        reviewing={drawerBusy}
         onClose={closeDayPanel}
         onReviewEntry={(entryId, status) => { void handleReviewEntry(entryId, status); }}
         onReviewAll={(status) => { void handleReviewAll(status); }}
         canDelete={hasPermission("timesheet.delete")}
+        canDeleteAll={hasPermission("timesheet.view_all")}
         onDelete={remove}
       />
     </div>

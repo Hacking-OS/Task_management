@@ -233,11 +233,14 @@ export function validatePaymentProofFile(file: File | null, required = false): s
   return null;
 }
 
+export type InvoiceDiscountMode = "fixed" | "percent";
+
 export type InvoiceFormValues = {
   clientId: string;
   selectedCount: number;
   hourlyRate: string;
   discount: string;
+  discountMode?: InvoiceDiscountMode;
   dueAt: string;
   notes: string;
   subtotal: number;
@@ -249,7 +252,19 @@ export function validateInvoiceForm(
   const errors: FormErrors<"client" | "entries" | "hourlyRate" | "discount" | "dueAt" | "notes"> = {};
   const clientErr = validateRequiredSelection(values.clientId, "Client");
   const rateErr = validateHourlyRateInput(values.hourlyRate);
-  const discountErr = validateDiscountInput(values.discount, values.subtotal);
+  let discountErr: string | null = null;
+  if (values.discountMode === "percent") {
+    const raw = values.discount.trim();
+    if (raw) {
+      if (!/^\d+(\.\d{1,2})?$/.test(raw)) discountErr = "Enter a valid percent with up to 2 decimal places";
+      else {
+        const pct = Number(raw);
+        if (!Number.isFinite(pct) || pct < 0 || pct > 100) discountErr = "Percent discount must be between 0 and 100";
+      }
+    }
+  } else {
+    discountErr = validateDiscountInput(values.discount, values.subtotal);
+  }
   const dueErr = validateDueDate(values.dueAt);
   const notesErr = values.notes.length > 500 ? "Notes must be at most 500 characters" : null;
   if (clientErr) errors.client = clientErr;

@@ -144,17 +144,6 @@ export function createSubtaskInWorkspace(
     entityType: "subtask",
     entityId: subtask.id,
   });
-  if (subtask.assignee_id && subtask.assignee_id !== userId) {
-    notify({
-      userId: subtask.assignee_id,
-      type: "assignment",
-      title: "Subtask assigned",
-      message: `You were assigned subtask "${subtask.title}".`,
-      workspaceId: subtask.workspace_id,
-      entityType: "subtask",
-      entityId: subtask.id,
-    });
-  }
   return subtask;
 }
 
@@ -196,6 +185,17 @@ export function updateSubtask(
 
   if (updates.assignee_ids !== undefined) {
     setAssigneeIds(userId, wsId, "subtask", subtask.id, updates.assignee_ids, subtask.title, "subtask.assign");
+    subtask = db.prepare("SELECT * FROM subtasks WHERE id = ?").get(subtaskId) as Subtask;
+  } else if (updates.assignee_id !== undefined && updates.assignee_id !== existing.assignee_id) {
+    setAssigneeIds(
+      userId,
+      wsId,
+      "subtask",
+      subtask.id,
+      updates.assignee_id ? [updates.assignee_id] : [],
+      subtask.title,
+      "subtask.assign"
+    );
     subtask = db.prepare("SELECT * FROM subtasks WHERE id = ?").get(subtaskId) as Subtask;
   }
 
@@ -256,38 +256,6 @@ export function updateSubtask(
       entityType: "subtask",
       entityId: subtask.id,
     });
-  }
-
-  if (updates.assignee_id !== undefined && updates.assignee_id !== existing.assignee_id) {
-    ActivityLogger.log({
-      userId,
-      workspaceId: subtask.workspace_id,
-      entityType: "subtask",
-      entityId: subtask.id,
-      action: "assignment_changed",
-      description: `Assignment changed for subtask "${subtask.title}"`,
-    });
-    notify({
-      userId,
-      type: "assignment",
-      title: "Assignment changed",
-      message: `Assignment updated for subtask "${subtask.title}".`,
-      workspaceId: subtask.workspace_id,
-      entityType: "subtask",
-      entityId: subtask.id,
-    });
-    notifyEntityWatchers(userId, subtask.workspace_id, "subtask", subtask.id, subtask.title, "assigned");
-    if (subtask.assignee_id && subtask.assignee_id !== userId) {
-      notify({
-        userId: subtask.assignee_id,
-        type: "assignment",
-        title: "Subtask assigned",
-        message: `You were assigned subtask "${subtask.title}".`,
-        workspaceId: subtask.workspace_id,
-        entityType: "subtask",
-        entityId: subtask.id,
-      });
-    }
   }
 
   if (updates.title !== undefined && updates.title !== existing.title) {

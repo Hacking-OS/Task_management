@@ -16,6 +16,7 @@ import workspaceRoutes from "./routes/workspaces.js";
 import workspaceCollaborationRoutes, { invitationRouter } from "./routes/workspaceCollaboration.js";
 import workspaceFileRoutes, { fileDownloadRouter } from "./routes/files.js";
 import securityRoutes from "./routes/security.js";
+import messagingRoutes from "./routes/messaging.js";
 import { APP_NAME, APP_VERSION } from "./version.js";
 import { requestContextMiddleware, securityHeadersMiddleware } from "./middleware/requestContext.js";
 import { getAllowedOrigins } from "./config/cookies.js";
@@ -58,6 +59,7 @@ export function createApp(): express.Application {
   app.use("/api/workspaces/:workspaceId/time-entries", timeEntryRoutes);
   app.use("/api/workspaces/:workspaceId", billingRoutes);
   app.use("/api/workspaces/:workspaceId", workspaceCollaborationRoutes);
+  app.use("/api/workspaces/:workspaceId/messaging", messagingRoutes);
   app.use("/api/files", fileDownloadRouter);
   app.use("/api/invitations", invitationRouter);
   app.use("/api/security", securityRoutes);

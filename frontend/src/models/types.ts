@@ -315,6 +315,8 @@ export interface InvoiceSummary {
   subtotal: number;
   discount_amount: number;
   amount: number;
+  amount_paid?: number;
+  balance_due?: number;
   notes: string;
   issued_at: string;
   due_at: string | null;
@@ -327,10 +329,78 @@ export interface InvoiceSummary {
   entry_count: number;
 }
 
+export type PaymentMethod = "wire" | "ach" | "card" | "check" | "cash" | "other";
+export type InvoicePaymentKind = "payment" | "refund";
+
+export interface InvoicePayment {
+  id: string;
+  workspace_id: string;
+  invoice_id: string;
+  kind?: InvoicePaymentKind;
+  amount: number;
+  method: PaymentMethod;
+  reference: string;
+  note: string;
+  paid_at: string;
+  proof_filename?: string | null;
+  recorded_by: string;
+  created_at: string;
+  username?: string;
+  invoice_number?: string;
+  client_name?: string;
+}
+
 export interface InvoiceDetail extends InvoiceSummary {
   client: BillingClient;
   lines: InvoiceLine[];
   payment_proof: PaymentProofMeta | null;
+  balance_due: number;
+  payments: InvoicePayment[];
+}
+
+export type ReimbursementStatus = "draft" | "submitted" | "approved" | "rejected" | "paid";
+export type ReimbursementCategory = "travel" | "meals" | "supplies" | "software" | "other";
+
+export interface Reimbursement {
+  id: string;
+  workspace_id: string;
+  requester_id: string;
+  title: string;
+  category: ReimbursementCategory;
+  amount: number;
+  expense_date: string;
+  status: ReimbursementStatus;
+  notes: string;
+  reviewer_id: string | null;
+  reviewed_at: string | null;
+  review_note: string;
+  paid_at: string | null;
+  receipt_filename?: string | null;
+  created_at: string;
+  updated_at: string;
+  username?: string;
+  reviewer_username?: string;
+}
+
+export interface BillingReconciliationReport {
+  unbilledHours: number;
+  unbilledValueEstimate: number;
+  invoicedTotal: number;
+  outstandingAmount: number;
+  collectedOnInvoices: number;
+  paymentsRecorded: number;
+  partialInvoices: number;
+  reimbursementSubmitted: number;
+  reimbursementApproved: number;
+  reimbursementPaid: number;
+  issues: Array<{
+    code: string;
+    severity: "warning" | "error";
+    message: string;
+    invoice_id?: string;
+    invoice_number?: string;
+    amount?: number;
+  }>;
 }
 
 export interface ClientContact {
@@ -356,6 +426,9 @@ export interface BillingSummary {
   invoiceCount: number;
   outstandingAmount: number;
   paidAmount: number;
+  paymentsRecorded: number;
+  partialInvoices: number;
+  reimbursementPending: number;
 }
 
 export interface CreateSubtaskInput {
@@ -624,4 +697,36 @@ export interface SecurityEvent {
   status_code: number | null;
   risk_level: SecurityRiskLevel;
   metadata: string;
+}
+
+export type ChatConversationKind = "team" | "group" | "direct";
+
+export interface ChatConversation {
+  id: string;
+  workspace_id: string;
+  kind: ChatConversationKind;
+  team_id: string | null;
+  title: string | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  display_title?: string;
+  member_count?: number;
+  last_message_body?: string | null;
+  last_message_at?: string | null;
+}
+
+export type ChatMessageKind = "text" | "voice" | "system";
+
+export interface ChatMessage {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  kind: ChatMessageKind;
+  body: string;
+  voice_path: string | null;
+  voice_mime: string | null;
+  voice_duration_ms: number | null;
+  created_at: string;
+  username?: string;
 }

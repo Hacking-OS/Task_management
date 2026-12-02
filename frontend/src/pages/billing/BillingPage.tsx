@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { usePermissions } from "../../context/PermissionsContext";
 import { useToast } from "../../context/ToastContext";
@@ -33,8 +33,27 @@ import {
   type FormErrors,
 } from "../../utils/validation";
 import { useSessionState } from "../../hooks/useSessionState";
+import { ActivityTimeline } from "../../shared/ActivityTimeline";
+import {
+  BillingPaymentsPanel,
+  BillingReconciliationPanel,
+  BillingReimbursementsPanel,
+} from "./BillingFinancePanels";
+import { InvoiceCreatorPanel, type DiscountMode } from "./InvoiceCreatorPanel";
+import {
+  BillingEasyPayBar,
+  BillingRefundForm,
+  BillingRoleGuide,
+} from "./BillingEasyFinance";
+import type {
+  BillingReconciliationReport,
+  InvoicePayment,
+  PaymentMethod,
+  Reimbursement,
+  ReimbursementCategory,
+} from "../../models/types";
 
-type BillingTab = "unbilled" | "invoices" | "clients";
+type BillingTab = "creator" | "invoices" | "payments" | "reconciliation" | "reimbursements" | "clients";
 const EMPTY_IDS: string[] = [];
 
 function billingSessionKey(workspaceId: string | undefined, field: string): string | undefined {
@@ -45,10 +64,13 @@ function money(value: number): string {
   return value.toLocaleString(undefined, { style: "currency", currency: "USD" });
 }
 
-function invoiceBadge(status: InvoiceStatus) {
+function invoiceBadge(status: InvoiceStatus, amountPaid = 0, amount = 0) {
   if (status === "paid") return <span className="badge badge-success">Paid</span>;
   if (status === "void") return <span className="badge badge-muted">Void</span>;
   if (status === "draft") return <span className="badge badge-muted">Draft</span>;
+  if (amountPaid > 0 && amountPaid + 0.009 < amount) {
+    return <span className="badge badge-warning">Partial</span>;
+  }
   return <span className="badge badge-info">Sent</span>;
 }
 
@@ -60,9 +82,10 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
   const { openPreview } = useMediaPreview();
   const paths = useAppPaths();
   const isPortal = variant === "portal" || roleSlug === "client";
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const wsId = activeWorkspace?.id;
-  const [tab, setTab] = useSessionState<BillingTab>(billingSessionKey(wsId, "tab"), "unbilled");
+  const [tab, setTab] = useSessionState<BillingTab>(billingSessionKey(wsId, "tab"), "creator");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [summary, setSummary] = useState<BillingSummary | null>(null);
@@ -73,6 +96,11 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
   const [clientId, setClientId] = useSessionState(billingSessionKey(wsId, "clientId"), "");
   const [hourlyRate, setHourlyRate] = useSessionState(billingSessionKey(wsId, "hourlyRate"), "125");
   const [discount, setDiscount] = useSessionState(billingSessionKey(wsId, "discount"), "0");
+  const [discountMode, setDiscountMode] = useSessionState<DiscountMode>(billingSessionKey(wsId, "discountMode"), "fixed");
+  const [recordPaymentOnCreate, setRecordPaymentOnCreate] = useSessionState(
+    billingSessionKey(wsId, "recordPaymentOnCreate"),
+    false
+  );
   const [dueAt, setDueAt] = useSessionState(billingSessionKey(wsId, "dueAt"), "");
   const [notes, setNotes] = useSessionState(billingSessionKey(wsId, "notes"), "");
   const [saving, setSaving] = useState(false);
@@ -92,10 +120,35 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
   const [payFile, setPayFile] = useState<File | null>(null);
   const [payErrors, setPayErrors] = useState<FormErrors<"note" | "proof">>({});
   const [payFormError, setPayFormError] = useState("");
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [refundAmount, setRefundAmount] = useState("");
+  const [refundMethod, setRefundMethod] = useState<PaymentMethod>("wire");
+  const [refundReference, setRefundReference] = useState("");
+  const [refundNote, setRefundNote] = useState("");
+  const [refundFormError, setRefundFormError] = useState("");
   const canManageInvoices = hasPermission("billing.manage") || isOwner;
   const canPayInvoices = canManageInvoices || hasPermission("billing.pay");
-  const canCreateInvoice = hasPermission("billing.create") || isOwner;
+  const canCreateInvoice =
+    hasPermission("billing.create") || hasPermission("billing.manage") || isOwner;
   const canManageClients = isOwner || roleSlug === "admin";
+  const canReconcile = hasPermission("billing.reconcile") || isOwner;
+  const canViewReimbursements = hasPermission("reimbursement.view");
+  const canSubmitReimbursement = hasPermission("reimbursement.submit");
+  const canManageReimbursements = hasPermission("reimbursement.manage") || isOwner;
+
+  const [payments, setPayments] = useState<InvoicePayment[]>([]);
+  const [reconcileReport, setReconcileReport] = useState<BillingReconciliationReport | null>(null);
+  const [reconcileLoading, setReconcileLoading] = useState(false);
+  const [reimbursements, setReimbursements] = useState<Reimbursement[]>([]);
+  const [payAmount, setPayAmount] = useSessionState(billingSessionKey(wsId, "payAmount"), "");
+  const [payMethod, setPayMethod] = useSessionState<PaymentMethod>(billingSessionKey(wsId, "payMethod"), "wire");
+  const [payReference, setPayReference] = useSessionState(billingSessionKey(wsId, "payReference"), "");
+  const [reimbTitle, setReimbTitle] = useState("");
+  const [reimbCategory, setReimbCategory] = useState<ReimbursementCategory>("other");
+  const [reimbAmount, setReimbAmount] = useState("");
+  const [reimbDate, setReimbDate] = useState("");
+  const [reimbNotes, setReimbNotes] = useState("");
+  const [reimbReceipt, setReimbReceipt] = useState<File | null>(null);
   const [contacts, setContacts] = useState<ClientContact[]>([]);
   const [portalEmail, setPortalEmail] = useState("");
   const [portalClientId, setPortalClientId] = useState("");
@@ -110,8 +163,12 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
     [selectedEntries]
   );
   const rateNum = Number(hourlyRate) || 0;
-  const discountNum = Number(discount) || 0;
+  const discountRaw = Number(discount) || 0;
   const previewSubtotal = Math.round(selectedHours * rateNum * 100) / 100;
+  const discountNum =
+    discountMode === "percent"
+      ? Math.round(Math.min(previewSubtotal, previewSubtotal * (discountRaw / 100)) * 100) / 100
+      : discountRaw;
   const previewTotal = Math.round(Math.max(0, previewSubtotal - discountNum) * 100) / 100;
 
   const load = useCallback(async () => {
@@ -137,6 +194,33 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
           setContacts([]);
         }
       }
+      if (!isPortal) {
+        try {
+          const payRes = await api.listBillingPayments(token, wsId);
+          setPayments(payRes.payments);
+        } catch {
+          setPayments([]);
+        }
+      }
+      if (canReconcile) {
+        setReconcileLoading(true);
+        try {
+          const rep = await api.getBillingReconciliation(token, wsId);
+          setReconcileReport(rep.report);
+        } catch {
+          setReconcileReport(null);
+        } finally {
+          setReconcileLoading(false);
+        }
+      }
+      if (canViewReimbursements) {
+        try {
+          const reimb = await api.listReimbursements(token, wsId);
+          setReimbursements(reimb.reimbursements);
+        } catch {
+          setReimbursements([]);
+        }
+      }
       setSelectedIds((prev) => prev.filter((id) => u.entries.some((entry) => entry.id === id)));
       const firstActive = c.clients.find((client) => client.status === "active");
       setClientId((current) => current || firstActive?.id || "");
@@ -149,11 +233,21 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
     } finally {
       setLoading(false);
     }
-  }, [token, wsId, canManageClients]);
+  }, [token, wsId, canManageClients, canReconcile, canViewReimbursements, isPortal]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if ((tab as string) === "unbilled") setTab("creator");
+  }, [tab, setTab]);
+
+  useEffect(() => {
+    if (recordPaymentOnCreate && !payAmount.trim()) {
+      setPayAmount(String(previewTotal));
+    }
+  }, [recordPaymentOnCreate, previewTotal, payAmount, setPayAmount]);
 
   const onSelectClient = (id: string) => {
     setClientId(id);
@@ -180,6 +274,7 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
       selectedCount: selectedIds.length,
       hourlyRate,
       discount,
+      discountMode,
       dueAt,
       notes,
       subtotal: previewSubtotal,
@@ -200,13 +295,28 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
         due_at: dueAt || null,
         notes: notes.trim() || undefined,
       });
-      toast.created("Invoice", result.invoice.number);
+      let invoice = result.invoice;
+      if (recordPaymentOnCreate && canPayInvoices) {
+        const amountNum = payAmount.trim() ? Number(payAmount) : previewTotal;
+        if (Number.isFinite(amountNum) && amountNum > 0) {
+          const paid = await api.recordInvoicePayment(token, wsId, invoice.id, {
+            amount: amountNum,
+            method: payMethod,
+            reference: payReference.trim() || undefined,
+            note: payNote.trim(),
+            file: payFile,
+          });
+          invoice = paid.invoice;
+        }
+      }
+      toast.created("Invoice", invoice.number);
       setSelectedIds([]);
       setNotes("");
       setDiscount("0");
+      setRecordPaymentOnCreate(false);
       setInvoiceErrors({});
-      setInvoiceDetail(result.invoice);
-      setSelectedInvoiceId(result.invoice.id);
+      setInvoiceDetail(invoice);
+      setSelectedInvoiceId(invoice.id);
       setTab("invoices");
       await load();
     } catch (err) {
@@ -226,6 +336,8 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
       if (options?.resetPay !== false) {
         setPayOpen(false);
         setPayNote(result.invoice.payment_note || "");
+        const balance = result.invoice.balance_due ?? Math.max(0, result.invoice.amount - (result.invoice.amount_paid ?? 0));
+        setPayAmount(String(balance));
         setPayFile(null);
         setPayErrors({});
         setPayFormError("");
@@ -258,6 +370,16 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
       cancelled = true;
     };
   }, [token, wsId, selectedInvoiceId, invoiceDetail?.id]);
+
+  useEffect(() => {
+    const fromQuery = searchParams.get("invoice");
+    if (!fromQuery || !token || !wsId) return;
+    setTab("invoices");
+    setSelectedInvoiceId(fromQuery);
+    const next = new URLSearchParams(searchParams);
+    next.delete("invoice");
+    setSearchParams(next, { replace: true });
+  }, [searchParams, token, wsId, setSearchParams, setSelectedInvoiceId, setTab]);
 
   const changeInvoiceStatus = async (invoiceId: string, status: InvoiceStatus) => {
     if (!token || !wsId) return;
@@ -321,7 +443,61 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
     if (client.hourly_rate > 0) setHourlyRate(String(client.hourly_rate));
     setInvoiceErrors({});
     setInvoiceFormError("");
-    setTab("unbilled");
+    setTab("creator");
+  };
+
+  const quickPay = async (amount: number) => {
+    if (!token || !wsId || !invoiceDetail) return;
+    setSaving(true);
+    try {
+      const result = await api.recordInvoicePayment(token, wsId, invoiceDetail.id, {
+        amount,
+        method: payMethod,
+        reference: payReference.trim() || undefined,
+        note: payNote.trim() || `Quick payment ${money(amount)}`,
+      });
+      setInvoiceDetail(result.invoice);
+      toast.updated("Invoice", result.invoice.status === "paid" ? "Invoice fully paid" : "Payment recorded");
+      await load();
+    } catch (err) {
+      toast.fromError(err, "Could not record payment");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitRefund = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !wsId || !invoiceDetail) return;
+    const collected = invoiceDetail.amount_paid ?? 0;
+    const amountNum = refundAmount.trim() ? Number(refundAmount) : collected;
+    if (!Number.isFinite(amountNum) || amountNum < 0.01) {
+      setRefundFormError("Enter a valid refund amount.");
+      return;
+    }
+    if (amountNum > collected + 0.009) {
+      setRefundFormError("Refund cannot exceed collected amount.");
+      return;
+    }
+    setSaving(true);
+    setRefundFormError("");
+    try {
+      const result = await api.recordInvoiceRefund(token, wsId, invoiceDetail.id, {
+        amount: amountNum,
+        method: refundMethod,
+        reference: refundReference.trim() || undefined,
+        note: refundNote.trim() || undefined,
+      });
+      setInvoiceDetail(result.invoice);
+      setRefundOpen(false);
+      toast.updated("Invoice", "Refund recorded");
+      await load();
+    } catch (err) {
+      setRefundFormError((err as Error).message);
+      toast.fromError(err, "Could not record refund");
+    } finally {
+      setSaving(false);
+    }
   };
 
   const submitPayment = async (e: React.FormEvent) => {
@@ -336,18 +512,106 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
     setSaving(true);
     setPayFormError("");
     try {
+      const balance = invoiceDetail.balance_due ?? Math.max(0, invoiceDetail.amount - (invoiceDetail.amount_paid ?? 0));
+      const amountNum = payAmount.trim() ? Number(payAmount) : balance;
       const result = await api.recordInvoicePayment(token, wsId, invoiceDetail.id, {
+        amount: amountNum,
+        method: payMethod,
+        reference: payReference.trim() || undefined,
         note: payNote.trim(),
         file: payFile,
       });
       setInvoiceDetail(result.invoice);
       setPayOpen(false);
       setPayFile(null);
-      toast.updated("Invoice", payFile ? "Marked paid with proof of payment" : "Marked paid");
+      toast.updated("Invoice", result.invoice.status === "paid" ? "Invoice fully paid" : "Payment recorded");
       await load();
     } catch (err) {
       toast.fromError(err, "Could not record payment");
       setPayFormError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const createReimbursement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !wsId) return;
+    setSaving(true);
+    try {
+      await api.createReimbursement(token, wsId, {
+        title: reimbTitle.trim(),
+        category: reimbCategory,
+        amount: Number(reimbAmount) || 0,
+        expense_date: reimbDate,
+        notes: reimbNotes.trim() || undefined,
+        receipt: reimbReceipt,
+      });
+      toast.created("Reimbursement", reimbTitle.trim());
+      setReimbTitle("");
+      setReimbAmount("");
+      setReimbNotes("");
+      setReimbReceipt(null);
+      await load();
+    } catch (err) {
+      toast.fromError(err, "Could not save reimbursement");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const submitReimbursementRequest = async (id: string) => {
+    if (!token || !wsId) return;
+    setSaving(true);
+    try {
+      await api.submitReimbursement(token, wsId, id);
+      toast.success("Submitted", "Reimbursement sent for review");
+      await load();
+    } catch (err) {
+      toast.fromError(err, "Could not submit");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const approveReimbursement = async (id: string) => {
+    if (!token || !wsId) return;
+    setSaving(true);
+    try {
+      await api.reviewReimbursement(token, wsId, id, { decision: "approved" });
+      toast.success("Approved", "Reimbursement approved");
+      await load();
+    } catch (err) {
+      toast.fromError(err, "Could not approve");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const rejectReimbursement = async (id: string) => {
+    if (!token || !wsId) return;
+    const note = window.prompt("Rejection reason (optional):") ?? "";
+    setSaving(true);
+    try {
+      await api.reviewReimbursement(token, wsId, id, { decision: "rejected", note });
+      toast.warning("Rejected", "Reimbursement rejected");
+      await load();
+    } catch (err) {
+      toast.fromError(err, "Could not reject");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const markReimbursementPaid = async (id: string) => {
+    if (!token || !wsId) return;
+    setSaving(true);
+    try {
+      await api.payReimbursement(token, wsId, id);
+      toast.success("Paid", "Reimbursement marked paid");
+      await load();
+    } catch (err) {
+      toast.fromError(err, "Could not mark paid");
     } finally {
       setSaving(false);
     }
@@ -436,7 +700,7 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
         title={isPortal ? "Bills & payments" : "Billing"}
         subtitle={isPortal
           ? "Review invoices for your account and record payment with proof."
-          : "Invoice clients from timesheets accepted for billing."}
+          : "Create invoices from accepted hours, apply discounts, and record payments."}
         actions={
           <Link to={paths.timesheets} className="btn btn-secondary">
             {isPortal ? "View timesheets" : "Review timesheets"}
@@ -461,16 +725,34 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
           <div className="stat-card">
             <span className="muted">Collected</span>
             <strong>{money(summary.paidAmount)}</strong>
-            <span className="muted">Paid invoices</span>
+            <span className="muted">Ledger {money(summary.paymentsRecorded ?? summary.paidAmount)}</span>
           </div>
+          {!isPortal && summary.reimbursementPending > 0 ? (
+            <div className="stat-card">
+              <span className="muted">Reimbursements</span>
+              <strong>{money(summary.reimbursementPending)}</strong>
+              <span className="muted">Pending payout</span>
+            </div>
+          ) : null}
         </div>
       )}
+
+      <BillingRoleGuide
+        isPortal={isPortal}
+        canManage={canManageInvoices}
+        canCreate={canCreateInvoice}
+        canPay={canPayInvoices}
+        canReimburse={canSubmitReimbursement || canManageReimbursements}
+      />
 
       {!isPortal && (
         <ResourceTabs
           tabs={[
-            { id: "unbilled", label: "Unbilled", count: unbilled.length },
-            { id: "invoices", label: "Invoices", count: invoices.length },
+            { id: "creator", label: "Invoice creator", count: unbilled.length },
+            { id: "invoices", label: "Invoicing", count: invoices.length },
+            { id: "payments", label: "Payments", count: payments.length },
+            ...(canReconcile ? [{ id: "reconciliation" as const, label: "Reconciliation" }] : []),
+            ...(canViewReimbursements ? [{ id: "reimbursements" as const, label: "Reimbursements", count: reimbursements.length }] : []),
             { id: "clients", label: "Clients", count: activeClients.length },
           ]}
           active={tab}
@@ -478,25 +760,66 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
         />
       )}
 
-      {visibleTab === "unbilled" && (
-        <div className="billing-split">
+      {visibleTab === "creator" && (
+        canCreateInvoice ? (
+          <InvoiceCreatorPanel
+            unbilled={unbilled}
+            activeClients={activeClients}
+            canManageClients={canManageClients}
+            selectedIds={selectedIds}
+            onToggleEntry={toggleEntry}
+            onToggleAll={toggleAll}
+            clientId={clientId}
+            onSelectClient={onSelectClient}
+            hourlyRate={hourlyRate}
+            onHourlyRateChange={(value) => {
+              setHourlyRate(value);
+              setInvoiceErrors((prev) => ({ ...prev, hourlyRate: undefined }));
+            }}
+            discount={discount}
+            onDiscountChange={(value) => {
+              setDiscount(value);
+              setInvoiceErrors((prev) => ({ ...prev, discount: undefined }));
+            }}
+            discountMode={discountMode}
+            onDiscountModeChange={setDiscountMode}
+            dueAt={dueAt}
+            onDueAtChange={(value) => {
+              setDueAt(value);
+              setInvoiceErrors((prev) => ({ ...prev, dueAt: undefined }));
+            }}
+            notes={notes}
+            onNotesChange={(value) => {
+              setNotes(value);
+              setInvoiceErrors((prev) => ({ ...prev, notes: undefined }));
+            }}
+            invoiceErrors={invoiceErrors}
+            invoiceFormError={invoiceFormError}
+            saving={saving}
+            canRecordPayment={canPayInvoices}
+            recordPayment={recordPaymentOnCreate}
+            onRecordPaymentChange={setRecordPaymentOnCreate}
+            payAmount={payAmount}
+            onPayAmountChange={setPayAmount}
+            payMethod={payMethod}
+            onPayMethodChange={setPayMethod}
+            payReference={payReference}
+            onPayReferenceChange={setPayReference}
+            payNote={payNote}
+            onPayNoteChange={setPayNote}
+            onSubmit={createInvoice}
+          />
+        ) : (
           <section className="card">
             <h3 className="card-title">Accepted hours ready to invoice</h3>
-            <p className="resource-section-hint">
-              Only timesheets accepted from the day panel appear here. Rejected and pending entries stay off invoices.
+            <p className="resource-section-hint muted">
+              You can view unbilled hours here. Ask someone with billing create or manage access to run the invoice
+              creator.
             </p>
             <div className="card-table-wrap">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>
-                      <input
-                        type="checkbox"
-                        checked={unbilled.length > 0 && selectedIds.length === unbilled.length}
-                        onChange={toggleAll}
-                        aria-label="Select all unbilled entries"
-                      />
-                    </th>
                     <th>Date</th>
                     <th>Item</th>
                     <th>Person</th>
@@ -506,31 +829,16 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
                 <tbody>
                   {unbilled.map((entry) => (
                     <tr key={entry.id}>
-                      <td>
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.includes(entry.id)}
-                          onChange={() => toggleEntry(entry.id)}
-                          aria-label={`Select ${entry.entity_title}`}
-                        />
-                      </td>
                       <td>{entry.work_date}</td>
-                      <td>
-                        <div className="timesheet-drawer-item-title-row">
-                          <EntityTypeBadge type={entry.entity_type} compact />
-                          <span>{entry.entity_title}</span>
-                        </div>
-                        {entry.description ? <p className="muted">{entry.description}</p> : null}
-                      </td>
+                      <td>{entry.entity_title}</td>
                       <td>{entry.username}</td>
                       <td>{entry.hours.toFixed(2)}</td>
                     </tr>
                   ))}
                   {unbilled.length === 0 && (
                     <tr>
-                      <td colSpan={5} className="muted">
-                        No accepted unbilled hours. Accept time from the{" "}
-                        <Link to="/timesheets">timesheet calendar</Link>, then return here.
+                      <td colSpan={4} className="muted">
+                        No accepted unbilled hours.
                       </td>
                     </tr>
                   )}
@@ -538,102 +846,7 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
               </table>
             </div>
           </section>
-
-          <PermissionGate permission="billing.create">
-            <section className="card billing-invoice-form">
-              <h3 className="card-title">Create client invoice</h3>
-              <form className="form-grid" onSubmit={createInvoice} noValidate>
-                <FormField
-                  label="Client"
-                  required
-                  error={invoiceErrors.client}
-                  hint={
-                    activeClients.length === 0
-                      ? canManageClients
-                        ? "Add a client on the Clients tab first."
-                        : "Ask a workspace owner or admin to add a client first."
-                      : undefined
-                  }
-                >
-                  <select
-                    className={inputClass("select", invoiceErrors.client)}
-                    value={clientId}
-                    onChange={(e) => onSelectClient(e.target.value)}
-                  >
-                    <option value="">Select…</option>
-                    {activeClients.map((client) => (
-                      <option key={client.id} value={client.id}>
-                        {client.name}
-                        {client.hourly_rate > 0 ? ` · ${money(client.hourly_rate)}/h` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-                <FormField label="Hourly rate" required error={invoiceErrors.hourlyRate}>
-                  <input
-                    className={inputClass("input", invoiceErrors.hourlyRate)}
-                    type="number"
-                    min="0.01"
-                    step="0.01"
-                    value={hourlyRate}
-                    onChange={(e) => {
-                      setHourlyRate(e.target.value);
-                      setInvoiceErrors((prev) => ({ ...prev, hourlyRate: undefined }));
-                    }}
-                  />
-                </FormField>
-                <FormField label="Discount" error={invoiceErrors.discount}>
-                  <input
-                    className={inputClass("input", invoiceErrors.discount)}
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={discount}
-                    onChange={(e) => {
-                      setDiscount(e.target.value);
-                      setInvoiceErrors((prev) => ({ ...prev, discount: undefined }));
-                    }}
-                  />
-                </FormField>
-                <FormField label="Due date" error={invoiceErrors.dueAt}>
-                  <input
-                    className={inputClass("input", invoiceErrors.dueAt)}
-                    type="date"
-                    value={dueAt}
-                    onChange={(e) => {
-                      setDueAt(e.target.value);
-                      setInvoiceErrors((prev) => ({ ...prev, dueAt: undefined }));
-                    }}
-                  />
-                </FormField>
-                <FormField label="Notes" className="span-2" error={invoiceErrors.notes}>
-                  <input
-                    className={inputClass("input", invoiceErrors.notes)}
-                    value={notes}
-                    onChange={(e) => {
-                      setNotes(e.target.value);
-                      setInvoiceErrors((prev) => ({ ...prev, notes: undefined }));
-                    }}
-                    placeholder="Shown on the invoice"
-                    maxLength={500}
-                  />
-                </FormField>
-                <div className="billing-preview span-2">
-                  <div><span className="muted">Hours</span><strong>{selectedHours.toFixed(2)}</strong></div>
-                  <div><span className="muted">Subtotal</span><strong>{money(previewSubtotal)}</strong></div>
-                  <div><span className="muted">Total</span><strong>{money(previewTotal)}</strong></div>
-                </div>
-                {invoiceErrors.entries ? <p className="field-error span-2" role="alert">{invoiceErrors.entries}</p> : null}
-                {invoiceFormError && !invoiceErrors.entries ? <p className="form-error span-2">{invoiceFormError}</p> : null}
-                <div className="span-2">
-                  <button type="submit" className="btn btn-primary" disabled={saving}>
-                    {saving ? "Creating…" : "Create invoice"}
-                  </button>
-                </div>
-              </form>
-            </section>
-          </PermissionGate>
-        </div>
+        )
       )}
 
       {visibleTab === "invoices" && (
@@ -662,7 +875,7 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
                       <td>{invoice.client_name}</td>
                       <td>{invoice.billable_hours.toFixed(2)}</td>
                       <td>{money(invoice.amount)}</td>
-                      <td>{invoiceBadge(invoice.status)}</td>
+                      <td>{invoiceBadge(invoice.status, invoice.amount_paid ?? 0, invoice.amount)}</td>
                     </tr>
                   ))}
                   {invoices.length === 0 && (
@@ -684,10 +897,12 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
                   {invoiceDetail.client.company ? ` · ${invoiceDetail.client.company}` : ""}
                 </p>
                 <dl className="resource-meta-row">
-                  <div className="resource-meta-item"><dt>Status</dt><dd>{invoiceBadge(invoiceDetail.status)}</dd></div>
+                  <div className="resource-meta-item"><dt>Status</dt><dd>{invoiceBadge(invoiceDetail.status, invoiceDetail.amount_paid ?? 0, invoiceDetail.amount)}</dd></div>
                   <div className="resource-meta-item"><dt>Hours</dt><dd>{invoiceDetail.billable_hours.toFixed(2)}</dd></div>
                   <div className="resource-meta-item"><dt>Rate</dt><dd>{money(invoiceDetail.hourly_rate)}/h</dd></div>
                   <div className="resource-meta-item"><dt>Total</dt><dd>{money(invoiceDetail.amount)}</dd></div>
+                  <div className="resource-meta-item"><dt>Paid</dt><dd>{money(invoiceDetail.amount_paid ?? 0)}</dd></div>
+                  <div className="resource-meta-item"><dt>Balance</dt><dd>{money(invoiceDetail.balance_due ?? 0)}</dd></div>
                   {invoiceDetail.due_at ? <div className="resource-meta-item"><dt>Due</dt><dd>{invoiceDetail.due_at}</dd></div> : null}
                 </dl>
                 {invoiceDetail.notes ? <p className="billing-notes">{invoiceDetail.notes}</p> : null}
@@ -707,6 +922,33 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
                     ) : null}
                   </div>
                 )}
+                {invoiceDetail.payments?.length ? (
+                  <div className="billing-payment-history">
+                    <h4 className="billing-proof-title">Payment history</h4>
+                    <ul className="timesheet-drawer-list">
+                      {invoiceDetail.payments.map((p) => (
+                        <li key={p.id} className="timesheet-drawer-item">
+                          <strong>
+                            {(p.kind ?? "payment") === "refund" ? "−" : ""}
+                            {money(p.amount)}
+                          </strong>
+                          {(p.kind ?? "payment") === "refund" ? (
+                            <span className="badge badge-warning">Refund</span>
+                          ) : (
+                            <span className="badge badge-success">Payment</span>
+                          )}
+                          <span className="muted">
+                            {" "}
+                            · {new Date(p.paid_at).toLocaleDateString()} · {p.method.toUpperCase()}
+                            {p.reference ? ` · ${p.reference}` : ""}
+                            {p.username ? ` · ${p.username}` : ""}
+                          </span>
+                          {p.note ? <p className="muted">{p.note}</p> : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
                 <ul className="timesheet-drawer-list">
                   {invoiceDetail.lines.map((line) => (
                     <li key={line.time_entry_id} className="timesheet-drawer-item">
@@ -720,11 +962,42 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
                     </li>
                   ))}
                 </ul>
+                {(invoiceDetail.balance_due ?? 0) > 0.009 && canPayInvoices && !payOpen && invoiceDetail.status !== "void" && (
+                  <BillingEasyPayBar
+                    balance={invoiceDetail.balance_due ?? 0}
+                    isPortal={isPortal}
+                    disabled={saving}
+                    onPayFull={() => {
+                      const balance = invoiceDetail.balance_due ?? 0;
+                      void quickPay(balance);
+                    }}
+                    onPayHalf={() => {
+                      const balance = invoiceDetail.balance_due ?? 0;
+                      void quickPay(Math.round((balance / 2) * 100) / 100);
+                    }}
+                    onCustom={() => {
+                      setPayOpen(true);
+                      setPayFormError("");
+                      const balance = invoiceDetail.balance_due ?? Math.max(0, invoiceDetail.amount - (invoiceDetail.amount_paid ?? 0));
+                      setPayAmount(String(balance));
+                    }}
+                  />
+                )}
                 {canPayInvoices && invoiceDetail.status !== "void" && (
                   <div className="billing-invoice-actions">
-                    {invoiceDetail.status !== "paid" && !payOpen && (
-                      <button type="button" className="btn btn-primary btn-sm" disabled={saving} onClick={() => { setPayOpen(true); setPayFormError(""); }}>
-                        {isPortal ? "Pay invoice" : "Mark paid"}
+                    {(invoiceDetail.balance_due ?? 0) > 0.009 && !payOpen && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        disabled={saving}
+                        onClick={() => {
+                          setPayOpen(true);
+                          setPayFormError("");
+                          const balance = invoiceDetail.balance_due ?? Math.max(0, invoiceDetail.amount - (invoiceDetail.amount_paid ?? 0));
+                          setPayAmount(String(balance));
+                        }}
+                      >
+                        Advanced payment…
                       </button>
                     )}
                     {invoiceDetail.status === "paid" && !payOpen && (
@@ -738,6 +1011,20 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
                           </button>
                         )}
                       </>
+                    )}
+                    {canManageInvoices && (invoiceDetail.amount_paid ?? 0) > 0.009 && !refundOpen && (
+                      <button
+                        type="button"
+                        className="btn btn-warning btn-sm"
+                        disabled={saving}
+                        onClick={() => {
+                          setRefundOpen(true);
+                          setRefundFormError("");
+                          setRefundAmount(String(invoiceDetail.amount_paid ?? 0));
+                        }}
+                      >
+                        Issue refund
+                      </button>
                     )}
                     {canManageInvoices && (
                       <button
@@ -755,11 +1042,55 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
                     )}
                   </div>
                 )}
+                {canManageInvoices && (
+                  <BillingRefundForm
+                    open={refundOpen}
+                    maxRefund={invoiceDetail.amount_paid ?? 0}
+                    saving={saving}
+                    amount={refundAmount}
+                    method={refundMethod}
+                    reference={refundReference}
+                    note={refundNote}
+                    error={refundFormError}
+                    onAmountChange={setRefundAmount}
+                    onMethodChange={setRefundMethod}
+                    onReferenceChange={setRefundReference}
+                    onNoteChange={setRefundNote}
+                    onClose={() => setRefundOpen(false)}
+                    onSubmit={submitRefund}
+                  />
+                )}
                 {canPayInvoices && payOpen && invoiceDetail.status !== "void" && (
                   <form className="billing-pay-form" onSubmit={submitPayment} noValidate>
-                    <h4 className="billing-proof-title">
-                      {invoiceDetail.status === "paid" ? "Update proof of payment" : "Record payment"}
-                    </h4>
+                    <h4 className="billing-proof-title">Record payment</h4>
+                    <FormField label="Amount (USD)" required>
+                      <input
+                        className={inputClass("input")}
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        value={payAmount}
+                        onChange={(e) => setPayAmount(e.target.value)}
+                      />
+                    </FormField>
+                    <FormField label="Method">
+                      <select className={inputClass("select")} value={payMethod} onChange={(e) => setPayMethod(e.target.value as PaymentMethod)}>
+                        {(["wire", "ach", "card", "check", "cash", "other"] as PaymentMethod[]).map((m) => (
+                          <option key={m} value={m}>
+                            {m.toUpperCase()}
+                          </option>
+                        ))}
+                      </select>
+                    </FormField>
+                    <FormField label="Reference">
+                      <input
+                        className={inputClass("input")}
+                        value={payReference}
+                        onChange={(e) => setPayReference(e.target.value)}
+                        placeholder="Transaction id, check number…"
+                        maxLength={120}
+                      />
+                    </FormField>
                     <FormField label="Proof of payment" hint="PDF or image, up to 10 MB." error={payErrors.proof}>
                       <input
                         className={inputClass("input", payErrors.proof)}
@@ -786,7 +1117,7 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
                     {payFormError ? <p className="form-error">{payFormError}</p> : null}
                     <div className="billing-invoice-actions">
                       <button type="submit" className="btn btn-primary btn-sm" disabled={saving}>
-                        {saving ? "Saving…" : invoiceDetail.status === "paid" ? "Save proof" : isPortal ? "Submit payment" : "Mark paid"}
+                        {saving ? "Saving…" : "Save payment"}
                       </button>
                       <button type="button" className="btn btn-ghost btn-sm" disabled={saving} onClick={() => { setPayOpen(false); setPayFormError(""); }}>
                         Cancel
@@ -800,6 +1131,51 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
             )}
           </section>
         </div>
+      )}
+
+      {tab === "payments" && (
+        <BillingPaymentsPanel
+          payments={payments}
+          canRefund={canManageInvoices}
+          onOpenInvoice={(invoiceId) => {
+            setTab("invoices");
+            void openInvoice(invoiceId);
+          }}
+        />
+      )}
+
+      {tab === "reconciliation" && canReconcile && (
+        <BillingReconciliationPanel report={reconcileReport} loading={reconcileLoading} />
+      )}
+
+      {tab === "reimbursements" && canViewReimbursements && (
+        <BillingReimbursementsPanel
+          items={reimbursements}
+          canManage={canManageReimbursements}
+          canSubmit={canSubmitReimbursement}
+          saving={saving}
+          form={{
+            title: reimbTitle,
+            category: reimbCategory,
+            amount: reimbAmount,
+            expenseDate: reimbDate,
+            notes: reimbNotes,
+            receipt: reimbReceipt,
+          }}
+          onFormChange={(patch) => {
+            if (patch.title !== undefined) setReimbTitle(patch.title);
+            if (patch.category !== undefined) setReimbCategory(patch.category);
+            if (patch.amount !== undefined) setReimbAmount(patch.amount);
+            if (patch.expenseDate !== undefined) setReimbDate(patch.expenseDate);
+            if (patch.notes !== undefined) setReimbNotes(patch.notes);
+            if (patch.receipt !== undefined) setReimbReceipt(patch.receipt);
+          }}
+          onCreate={createReimbursement}
+          onSubmit={submitReimbursementRequest}
+          onApprove={approveReimbursement}
+          onReject={rejectReimbursement}
+          onMarkPaid={markReimbursementPaid}
+        />
       )}
 
       {tab === "clients" && (
@@ -997,6 +1373,14 @@ export function BillingPage({ variant = "workspace" }: { variant?: "workspace" |
           )}
         </div>
       )}
+
+      {!isPortal && wsId ? (
+        <ActivityTimeline
+          workspaceId={wsId}
+          entityType="invoice"
+          title="Recent billing activity"
+        />
+      ) : null}
     </div>
   );
 }

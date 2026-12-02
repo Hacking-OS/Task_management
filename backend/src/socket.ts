@@ -12,6 +12,10 @@ import {
   leaveAllAuthorizedRooms,
   leaveWorkspaceRoom,
   revalidateSocketSubscriptions,
+  authorizeCallAction,
+  authorizeChatSubscribe,
+  trackChatSubscribe,
+  trackChatUnsubscribe,
   trackTeamSubscribe,
   trackTeamUnsubscribe,
   trackWorkspaceSubscribe,
@@ -19,6 +23,7 @@ import {
   validateSocketSession,
 } from "./services/socketSecurity.js";
 import type { Notification } from "./types.js";
+import type { ChatMessage } from "./services/chatService.js";
 
 let io: Server | null = null;
 
@@ -36,9 +41,14 @@ export function teamRoom(teamId: string): string {
   return `team:${teamId}`;
 }
 
+export function chatRoom(conversationId: string): string {
+  return `chat:${conversationId}`;
+}
+
 const roomFns = {
   workspace: workspaceRoom,
   team: teamRoom,
+  chat: chatRoom,
 };
 
 function denyConnection(
@@ -98,6 +108,90 @@ function registerSocketHandlers(socket: Socket): void {
     if (typeof teamId !== "string" || !teamId) return;
     socket.leave(teamRoom(teamId));
     trackTeamUnsubscribe(socket, teamId);
+  });
+
+  socket.on("chat:subscribe", (conversationId: unknown, ack?: (res: unknown) => void) => {
+    const result = authorizeChatSubscribe(socket, conversationId);
+    if (!result.ok) {
+      ack?.({ ok: false, error: result.reason });
+      return;
+    }
+    const id = conversationId as string;
+    socket.join(chatRoom(id));
+    trackChatSubscribe(socket, id);
+    ack?.({ ok: true });
+  });
+
+  socket.on("chat:unsubscribe", (conversationId: unknown) => {
+    if (typeof conversationId !== "string" || !conversationId) return;
+    socket.leave(chatRoom(conversationId));
+    trackChatUnsubscribe(socket, conversationId);
+  });
+
+  socket.on("chat:typing", (payload: unknown) => {
+    if (!validateSocketSession(socket)) return;
+    const data = payload as { conversationId?: string; typing?: boolean };
+    if (!data.conversationId) return;
+    if (!authorizeChatSubscribe(socket, data.conversationId).ok) return;
+    socket.to(chatRoom(data.conversationId)).emit("chat:typing", {
+      conversationId: data.conversationId,
+      userId,
+      typing: Boolean(data.typing),
+    });
+  });
+
+  socket.on("call:invite", (payload: unknown) => {
+    if (!validateSocketSession(socket)) return;
+    const data = payload as {
+      conversationId?: string;
+      callId?: string;
+      callType?: "voice" | "video" | "screenshare";
+    };
+    if (!data.conversationId || !data.callId) return;
+    const auth = authorizeCallAction(socket, data.conversationId);
+    if (!auth.ok) return;
+    socket.to(chatRoom(data.conversationId)).emit("call:incoming", {
+      conversationId: data.conversationId,
+      callId: data.callId,
+      callType: data.callType ?? "voice",
+      fromUserId: userId,
+    });
+  });
+
+  socket.on("call:signal", (payload: unknown) => {
+    if (!validateSocketSession(socket)) return;
+    const data = payload as {
+      conversationId?: string;
+      callId?: string;
+      targetUserId?: string;
+      signal?: unknown;
+    };
+    if (!data.conversationId || !data.callId || data.signal === undefined) return;
+    const auth = authorizeCallAction(socket, data.conversationId);
+    if (!auth.ok) return;
+    const envelope = {
+      conversationId: data.conversationId,
+      callId: data.callId,
+      fromUserId: userId,
+      signal: data.signal,
+    };
+    if (data.targetUserId) {
+      io?.to(userRoom(data.targetUserId)).emit("call:signal", envelope);
+    } else {
+      socket.to(chatRoom(data.conversationId)).emit("call:signal", envelope);
+    }
+  });
+
+  socket.on("call:end", (payload: unknown) => {
+    if (!validateSocketSession(socket)) return;
+    const data = payload as { conversationId?: string; callId?: string };
+    if (!data.conversationId || !data.callId) return;
+    if (!authorizeCallAction(socket, data.conversationId).ok) return;
+    socket.to(chatRoom(data.conversationId)).emit("call:ended", {
+      conversationId: data.conversationId,
+      callId: data.callId,
+      endedBy: userId,
+    });
   });
 
   socket.on("security:revalidate", () => {
@@ -232,6 +326,10 @@ export interface SecurityChangedPayload {
   securityVersion: number;
   event: string;
   changedAt: string;
+}
+
+export function emitChatMessage(conversationId: string, message: ChatMessage): void {
+  io?.to(chatRoom(conversationId)).emit("chat:message", { conversationId, message });
 }
 
 export function emitSecurityChanged(userId: string, payload: SecurityChangedPayload): void {

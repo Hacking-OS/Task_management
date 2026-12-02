@@ -18,7 +18,8 @@ export type IconName =
   | "file"
   | "chevron-right"
   | "user"
-  | "logout";
+  | "logout"
+  | "messages";
 
 interface Props extends SVGProps<SVGSVGElement> {
   name: IconName;
@@ -136,6 +137,11 @@ const PATHS: Record<IconName, ReactNode> = {
       <path d="M10 17H5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1h5" />
       <path d="M14 12h8" />
       <path d="m18 9 3 3-3 3" />
+    </>
+  ),
+  messages: (
+    <>
+      <path d="M5 5h14v9a2 2 0 0 1-2 2H9l-4 3V5Z" />
     </>
   ),
 };

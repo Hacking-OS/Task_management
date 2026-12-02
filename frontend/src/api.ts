@@ -85,6 +85,9 @@ export const api = {
   updateSubtask: (token: string, id: string, data: Partial<Subtask>) =>
     request<{ subtask: Subtask }>(`/subtasks/${id}`, { method: "PATCH", body: JSON.stringify(data) }, token),
 
+  getSubtaskActivity: (token: string, id: string) =>
+    request<{ logs: ActivityLog[] }>(`/subtasks/${id}/activity`, {}, token),
+
   getComments: (token: string, entityType: string, entityId: string) =>
     request<{ comments: Comment[] }>(`/comments?entity_type=${entityType}&entity_id=${entityId}`, {}, token),
 
